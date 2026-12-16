@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "Bukti Digital by Huniin",
+  "short_name": "Bukti Digital",
+  "description": "Alat gratis dari Huniin untuk cek keaslian struk transfer bank, QRIS, foto layar, dan file APK/PDF berbahaya langsung di perangkatmu.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAFAFA",
+  "theme_color": "#FAFAFA",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

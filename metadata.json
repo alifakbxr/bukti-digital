@@ -1,0 +1,6 @@
+{
+  "name": "Bukti Digital",
+  "description": "100% gratis, berjalan langsung di perangkatmu tanpa menyimpan file. Deteksi editan struk, foto layar, QRIS palsu, dan file APK/PDF berbahaya.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
