@@ -23,7 +23,7 @@ export const PixelInspector: React.FC<PixelInspectorProps> = ({ result }) => {
       (result.pdfInspection?.uris.length ?? 0) +
       (result.docxInspection?.uris.length ?? 0) +
       (result.apkInspection?.uris.length ?? 0);
-    const kindLabel = result.isApk ? 'Paket APK Android' : result.isDocx ? 'Dokumen DOCX' : 'Dokumen PDF';
+    const kindLabel = result.isApk ? 'File Aplikasi (.apk)' : result.isDocx ? 'Dokumen DOCX' : 'Dokumen PDF';
 
     return (
       <section
@@ -41,8 +41,8 @@ export const PixelInspector: React.FC<PixelInspectorProps> = ({ result }) => {
             </div>
             <p className="text-[12px] text-[#6B7280] leading-relaxed">
               {result.isApk
-                ? `Struktur arsip APK (${result.apkInspection?.entryCount ?? 0} entri), izin sensitif (${result.apkInspection?.dangerousPermissions.length ?? 0}), dan ${linkCount} URL non-aktif telah diperiksa 100% di RAM peramban Anda.`
-                : `Signature biner, metadata XML/PDF pembuat dokumen, ${linkCount} tautan tersemat (non-aktif), dan sidik jari SHA-256 telah diperiksa 100% di peramban Anda.`}
+                ? `Isi file APK (${result.apkInspection?.entryCount ?? 0} bagian), izin sensitif (${result.apkInspection?.dangerousPermissions.length ?? 0}), dan ${linkCount} link berbahaya (sudah dinonaktifkan) diperiksa langsung di perangkat kamu.`
+                : `Keaslian jenis file, info pembuat dokumen, dan ${linkCount} link di dalam file (sudah dinonaktifkan) diperiksa langsung di perangkat kamu.`}
             </p>
             {docText && (
               <div className="mt-2 rounded-lg border border-[#E5E7EB] bg-white p-2.5 text-[11px] text-[#111827] font-mono-tabular leading-relaxed">
@@ -63,13 +63,11 @@ export const PixelInspector: React.FC<PixelInspectorProps> = ({ result }) => {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 id="inspector-heading" className="text-[13px] font-bold text-[#111827]">
-            Pemeriksa Visual Bukti
+            Lihat Gambar Bukti
           </h3>
-          {typeof result.elaHotspotRatio === 'number' && (
-            <p className="text-[11px] text-[#6B7280] font-mono-tabular">
-              Anomali piksel ELA: {(result.elaHotspotRatio * 100).toFixed(1)}%
-            </p>
-          )}
+          <p className="text-[11px] text-[#6B7280]">
+            Periksa bagian angka nominal dengan teliti
+          </p>
         </div>
 
         <button
@@ -103,7 +101,7 @@ export const PixelInspector: React.FC<PixelInspectorProps> = ({ result }) => {
           type="button"
           onClick={() => setViewMode('original')}
           aria-pressed={viewMode === 'original'}
-          className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+          className={`min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] sm:text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
             viewMode === 'original'
               ? 'bg-white text-[#111827] shadow-xs border border-[#E5E7EB]/80'
               : 'text-[#6B7280] hover:text-[#111827]'
@@ -117,14 +115,14 @@ export const PixelInspector: React.FC<PixelInspectorProps> = ({ result }) => {
           type="button"
           onClick={() => setViewMode('roi')}
           aria-pressed={viewMode === 'roi'}
-          className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+          className={`min-h-[40px] px-2 py-1.5 rounded-lg text-[11px] sm:text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
             viewMode === 'roi'
               ? 'bg-white text-[#111827] shadow-xs border border-[#E5E7EB]/80'
               : 'text-[#6B7280] hover:text-[#111827]'
           }`}
         >
           <ScanSearch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Sorotan Piksel (ELA)</span>
+          <span>Bagian Mencurigakan</span>
         </button>
       </div>
 
@@ -149,7 +147,7 @@ export const PixelInspector: React.FC<PixelInspectorProps> = ({ result }) => {
             }`}
           />
 
-          {/* Genuine Client-Side JPEG Re-compression ELA Heatmap Layer */}
+          {/* Highlight Heatmap Layer */}
           {viewMode === 'roi' && (
             <div aria-hidden="true" className="absolute inset-0 pointer-events-none">
               {result.elaImageUrl ? (
@@ -205,8 +203,8 @@ export const PixelInspector: React.FC<PixelInspectorProps> = ({ result }) => {
 
       <p className="text-[11px] text-[#6B7280] leading-snug">
         {viewMode === 'roi'
-          ? 'Peta panas ELA (rekompresi JPEG kualitas 85%) menyorot area dengan perbedaan piksel tinggi. Area merah/oranye di sekitar nominal patut dicurigai.'
-          : 'Menampilkan gambar asli yang diunggah. Ketuk "Sorotan Piksel (ELA)" untuk melihat peta perbedaan piksel.'}
+          ? 'Area berwarna merah/oranye menandai bagian yang paling perlu kamu cek ulang—terutama jika muncul tepat di sekitar angka nominal transfer.'
+          : 'Menampilkan gambar asli yang kamu pilih. Ketuk "Lihat Bagian Mencurigakan" untuk menandai area yang janggal.'}
       </p>
     </section>
   );

@@ -1,6 +1,6 @@
 import { detectInstitutionFromText } from '../constants/banks';
+import { inspectFileIntakeGuard } from '../security/fileIntakeGuard';
 import { rateLimiter } from '../security/rateLimiter';
-import { sanitizeUntrustedString } from '../security/sanitizer';
 import type {
   AnomalyRegion,
   ApkInspectionReport,
@@ -21,13 +21,26 @@ import {
 } from '../utils/forensicHelpers';
 import { fileToRamImageDataUrl, zeroizeBuffer } from '../utils/memoryGuard';
 import { evaluateScamRadar } from '../utils/scamRadar';
-import { scanBinaryAndProvenance } from './binaryScanner';
+import { scanBinaryAndProvenanceAsync } from './binaryScanner';
 import { parseApkDocument, parseDocxDocument, parsePdfDocument } from './docInspector';
 import { runZScoreElaAnalysis } from './elaAnalyzer';
 import { type FftMoireReport, run2dFftRecaptureAnalysis } from './fftRecapture';
 import { analyzeExifAndTimeline, type ExtendedMetadataReport } from './metadataAnalyzer';
 import { type ExtendedOcrReport, runOcrVerifier } from './ocrVerifier';
 import { analyzeQrFromImageUrl } from './qrisAnalyzer';
+import { detectChatRecompression } from './whatsappDetector';
+
+export class SvgBlockedError extends Error {
+  public readonly title: string;
+  public readonly body: string;
+
+  constructor(title: string, body: string) {
+    super(`${title}: ${body}`);
+    this.name = 'SvgBlockedError';
+    this.title = title;
+    this.body = body;
+  }
+}
 
 export interface ForensicEvaluatorInput {
   magicByteInfo: MagicByteReport;
@@ -57,6 +70,7 @@ export interface ForensicEvaluatorInput {
   apkInspection?: ApkInspectionReport;
   isDocx?: boolean;
   isApk?: boolean;
+  isCamouflagedApk?: boolean;
   isRecaptureHint?: boolean;
   staleOrCropped?: boolean;
 }
@@ -232,74 +246,80 @@ export function computeWeightedForensicVerdict(
 
   // Verdict mapping
   let verdict: VerdictType = 'AMAN';
-  let verdictBadge = 'AMAN';
-  let headline = 'Pemeriksaan lokal bersih dari jejak edit & AI';
+  let verdictBadge = 'TERLIHAT ASLI';
+  let headline = 'Tidak Ditemukan Tanda Editan';
   let summary =
-    'Ketujuh lapis pemeriksaan di perangkatmu tidak menemukan jejak editor, tambalan piksel RGB, maupun tautan berbahaya.';
+    'Tangkapan layar dan hitungan angkanya cocok. Tetap pastikan uangnya sudah masuk di mutasi rekening kamu sebelum kirim barang atau serahkan kunci.';
 
   if (hardOverrides.length > 0) {
     verdict = 'TERDETEKSI_EDITAN';
-    if (!input.magicByteInfo.extensionMatch) {
+    if (input.isCamouflagedApk) {
+      verdictBadge = 'BERBAHAYA • APK MENYAMAR';
+      headline = 'File Ini Aplikasi Berbahaya (.apk) yang Disamarkan!';
+      summary =
+        'Hati-hati! File ini memakai nama gambar/dokumen tapi isinya aplikasi Android (.apk) yang bisa mencuri OTP m-Banking. Segera hapus dan jangan di-install.';
+    } else if (!input.magicByteInfo.extensionMatch) {
       verdictBadge = 'BERKAS MENCURIGAKAN';
-      headline = 'Ekstensi berkas tidak sesuai isi aslinya';
+      headline = 'Jenis File Asli Tidak Cocok dengan Namanya';
       summary =
         input.magicByteInfo.spoofWarning ??
-        'Berkas ini kemungkinan diubah ekstensinya untuk mengelabui penerima.';
+        'File ini kemungkinan sengaja diubah ekstensinya untuk mengelabui kamu. Jangan kirim barang atau serahkan kunci/tanda jadi sebelum dana benar-benar masuk di mutasi rekening resmi.';
     } else if (input.isApk || input.apkInspection?.hasSuspiciousSignals) {
-      verdictBadge = 'WASPADA FILE APK';
-      headline = 'Berkas APK berisiko tinggi (potensi pencurian OTP / malware)';
+      verdictBadge = 'BAHAYA • JANGAN DIBUKA / DI-INSTALL';
+      headline = 'File Ini Berpotensi Mencuri Data & Saldo M-Banking';
       summary =
         input.apkInspection?.dangerousPermissions.length
-          ? `Paket Android ini meminta izin sensitif (${input.apkInspection.dangerousPermissions.slice(0, 3).join(', ')}). Jangan pernah pasang file APK dari chat tidak dikenal.`
-          : 'File instalasi aplikasi Android (.apk) sering disamarkan sebagai undangan, resi kurir, atau surat tilang. Jangan pasang di ponsel.';
+          ? `Aplikasi Android ini meminta izin sensitif (${input.apkInspection.dangerousPermissions.slice(0, 3).join(', ')}). Segera hapus file ini dari WhatsApp dan jangan pernah install.`
+          : 'Segera hapus file ini dari WhatsApp. Jangan pernah install aplikasi (.apk) dari undangan nikah, resi paket, maupun surat tilang yang dikirim lewat chat.';
     } else if (input.qrisReport?.kind === 'qris' && input.qrisReport.crcValid === false) {
       verdictBadge = 'QRIS TERDETEKSI UBAHAN';
-      headline = 'Checksum CRC-16 QRIS gagal — payload telah diubah';
+      headline = 'Kode QRIS Tidak Valid — Kemungkinan Sudah Diubah';
       summary =
         input.qrisReport.warning ??
-        'Validasi ISO/IEC 13239 CRC-16 mendeteksi perubahan pada kode QRIS. Jangan transfer sebelum verifikasi ulang.';
+        'Kode QRIS gagal melewati pemeriksaan keaslian. Jangan transfer atau kirim barang sebelum cek mutasi resmi.';
     } else if (input.qrisReport?.isSuspiciousUrl) {
-      verdictBadge = 'WASPADA QUISHING QR';
-      headline = 'QR Code mengarah ke tautan eksternal mencurigakan';
+      verdictBadge = 'WASPADA • LINK QR MENCURIGAKAN';
+      headline = 'Kode QR Mengarah ke Link Mencurigakan';
       summary =
         input.qrisReport.warning ??
-        'Kode QR bukan standar pembayaran QRIS EMVCo yang sah.';
+        'Kode QR ini bukan QRIS pembayaran resmi. Jangan buka link yang muncul.';
     } else if (input.pdfInspection?.hasSuspiciousUri || input.docxInspection?.hasSuspiciousSignals) {
-      verdictBadge = `WASPADA ${input.isDocx ? 'DOCX' : 'PDF'} / PHISHING`;
-      headline = `Dokumen ${input.isDocx ? 'DOCX' : 'PDF'} memuat tautan eksternal atau sinyal tidak resmi`;
+      verdictBadge = `BAHAYA • DOKUMEN ${input.isDocx ? 'DOCX' : 'PDF'} JEBAKAN`;
+      headline = `Dokumen ${input.isDocx ? 'DOCX' : 'PDF'} Memuat Link atau Tanda Tidak Resmi`;
       summary =
-        'Ditemukan URL tersemat atau metadata pembuat non-institusi. Waspadai modus surat palsu WA.';
+        'Ditemukan link eksternal atau tanda pembuat tidak resmi. Waspadai modus surat tilang/pajak/tagihan palsu di WhatsApp.';
     } else if (input.detectedAiTrace) {
-      verdictBadge = 'TERDETEKSI EDITAN / AI';
-      headline = `Terdeteksi provenance AI (${input.detectedAiTrace})`;
+      verdictBadge = 'TERDETEKSI AI / SYNTHID';
+      headline = `Terdeteksi Tanda Buatan AI (${input.detectedAiTrace})`;
       summary =
-        'Metadata berkas memuat tanda gambar hasil olahan/generasi AI. Jangan terima sebagai bukti transfer sah sebelum cek mutasi.';
+        'File ini membawa tanda pengenal AI (seperti SynthID, C2PA, atau generator gambar AI). Jangan kirim barang atau serahkan kunci/tanda jadi sebelum dana benar-benar masuk di mutasi rekening resmi.';
     } else if (input.ocrReport.status === 'mismatch' || input.ocrReport.rgbPatch?.hasPatchAnomaly) {
-      verdictBadge = 'TERDETEKSI EDITAN / AI';
-      headline = 'Waspada: Nominal atau piksel area angka diduga diubah';
+      verdictBadge = 'HATI-HATI • TERDETEKSI EDITAN';
+      headline = 'Ditemukan Tanda Bekas Editan pada Bukti Ini';
       summary =
-        'Ditemukan ketidaksesuaian hitungan nominal atau tambalan warna piksel di sekitar angka transfer. Wajib cek mutasi bank.';
+        'Angka nominal tidak cocok atau ada tambalan warna di sekitar angka transfer. Jangan kirim barang atau serahkan kunci/tanda jadi sebelum dana benar-benar masuk di mutasi rekening resmi.';
     } else if (input.detectedEditor) {
-      verdictBadge = 'TERDETEKSI EDITAN / AI';
-      headline = `Terdeteksi jejak aplikasi edit (${input.detectedEditor})`;
+      verdictBadge = 'HATI-HATI • TERDETEKSI EDITAN';
+      headline = `Ditemukan Tanda Bekas Editan (${input.detectedEditor})`;
       summary =
-        'Metadata berkas menunjukkan file pernah diproses dengan pengolah grafis. Periksa area nominal di Sorotan ELA dan cek mutasi masuk.';
+        'File ini terdeteksi pernah dibuka atau diubah dengan aplikasi edit gambar. Jangan kirim barang atau serahkan kunci/tanda jadi sebelum dana benar-benar masuk di mutasi rekening resmi.';
     } else {
-      verdictBadge = 'TERDETEKSI EDITAN / AI';
-      headline = 'Terdeteksi anomali manipulasi piksel / struktur berkas';
-      summary = `Pemeriksaan berlapis memicu peringatan: ${hardOverrides[0]}.`;
+      verdictBadge = 'HATI-HATI • TERDETEKSI EDITAN';
+      headline = 'Ditemukan Tanda Bekas Editan pada Bukti Ini';
+      summary =
+        'Jangan transfer balik uang kembalian, jangan kirim barang, dan jangan serahkan kunci/tanda jadi sebelum dana benar-benar masuk di mutasi rekening resmi.';
     }
   } else if (recaptureSignals.length > 0) {
     verdict = 'PERLU_CEK_MUTASI';
-    verdictBadge = 'PERLU CEK MUTASI';
+    verdictBadge = 'FOTO DARI LAYAR HP LAIN';
     if (input.hasOpticalCameraTags || input.fftReport?.isMoireDetected || input.isRecaptureHint) {
-      headline = 'Foto dari layar HP lain — cek mutasi bank Anda';
+      headline = 'Ini Bukan Screenshot Asli, Melainkan Foto Layar';
       summary =
-        'Bukti ini terdeteksi sebagai foto ulang layar perangkat lain (EXIF kamera / kisi moiré FFT). Pastikan dana benar-benar masuk di mutasi rekening.';
+        'Penipu sering mengedit struk di satu HP lalu memotret layarnya pakai HP lain agar jejak editannya hilang. Jangan kirim barang atau serahkan kunci/tanda jadi sebelum dana benar-benar masuk di mutasi rekening resmi.';
     } else {
-      headline = 'Terdapat anomali kronologi / potongan — cek mutasi';
+      headline = 'Bukti Terlihat Lama atau Terpotong — Cek Mutasi Dulu';
       summary =
-        'Metadata tidak memuat jejak editor, namun waktu file atau proporsi gambar mengindikasikan bukti lama/terpotong.';
+        'Tanggal file atau ukuran gambar tampak tidak utuh. Jangan kirim barang atau serahkan kunci/tanda jadi sebelum dana benar-benar masuk di mutasi rekening resmi.';
     }
   }
 
@@ -382,148 +402,149 @@ function buildThreeSignals(params: {
   const captureSignal: CheckSignal = !magicByteInfo.extensionMatch
     ? {
         id: 'capture_source',
-        label: 'Sumber Tangkapan',
+        label: 'Jenis File',
         status: 'danger',
-        valueLabel: 'Ekstensi Berkas Tidak Cocok',
+        valueLabel: 'Nama File Tidak Cocok Isinya',
         explanation:
           magicByteInfo.spoofWarning ??
-          'Format biner tidak sesuai dengan nama ekstensi file.',
+          'Format asli file berbeda dari nama ekstensinya. Bisa jadi sengaja disamarkan.',
       }
     : isApk
       ? {
           id: 'capture_source',
-          label: 'Jenis Berkas',
+          label: 'Jenis File',
           status: 'danger',
-          valueLabel: 'Paket Aplikasi Android (APK)',
+          valueLabel: 'Aplikasi Android (.apk)',
           explanation:
-            'Berkas ini adalah aplikasi yang dapat dipasang di Android, bukan gambar atau bukti transfer bank.',
+            'Ini file aplikasi untuk HP Android, bukan foto atau bukti transfer bank.',
         }
       : isRecapture || fftReport?.isMoireDetected
         ? {
             id: 'capture_source',
-            label: 'Sumber Tangkapan',
+            label: 'Asal Gambar',
             status: 'warning',
             valueLabel: 'Foto dari Layar HP Lain',
-            explanation: `Terdeteksi ${cameraLabel ? `EXIF kamera (${cameraLabel})` : 'pola kisi layar'} ${fftReport?.isMoireDetected ? `& skor moiré FFT ${Math.round(fftReport.moireScore * 100)}%` : ''}. Wajib cek mutasi bank.`,
+            explanation: `Terlihat tanda ${cameraLabel ? `foto kamera (${cameraLabel})` : 'pola garis layar HP lain'}. Jangan langsung percaya—cek mutasi rekening kamu dulu.`,
           }
         : {
             id: 'capture_source',
-            label: 'Sumber Tangkapan',
+            label: 'Asal Gambar',
             status: 'clean',
-            valueLabel: `Screenshot Asli Digital (${magicByteInfo.detectedFormat})`,
+            valueLabel: `Tangkapan Layar Langsung (${magicByteInfo.detectedFormat})`,
             explanation:
-              'Header biner valid, tanpa tag optik lensa kamera fisik maupun pola moiré layar FFT 2D.',
+              'Bukan foto ulang layar HP lain dan isi file sesuai dengan format aslinya.',
           };
 
   const editorSignal: CheckSignal = detectedAiTrace
     ? {
         id: 'editor_trace',
-        label: 'Jejak Aplikasi Edit / AI',
+        label: 'Tanda Aplikasi Edit / AI (SynthID & C2PA)',
         status: 'danger',
         valueLabel: `Terdeteksi ${detectedAiTrace}`,
         explanation:
-          'Metadata berkas memuat tanda gambar buatan AI atau provenance C2PA/SynthID.',
+          'File ini membawa tanda pengenal AI (seperti SynthID Google, C2PA, atau pembuat gambar AI).',
       }
     : effectiveEditor
       ? {
           id: 'editor_trace',
-          label: 'Jejak Aplikasi Edit / AI',
+          label: 'Tanda Aplikasi Edit / AI (SynthID & C2PA)',
           status: 'danger',
           valueLabel: `Terdeteksi ${effectiveEditor}`,
-          explanation: `Metadata dan jejak piksel memuat tanda pengolah grafis (${effectiveEditor}). Waspadai perubahan nominal.`,
+          explanation: `Ada jejak aplikasi edit (${effectiveEditor}) di dalam file. Waspadai perubahan angka nominal.`,
         }
       : ocrReport.rgbPatch?.hasPatchAnomaly
         ? {
             id: 'editor_trace',
-            label: 'Jejak Aplikasi Edit / AI',
+            label: 'Tanda Aplikasi Edit / AI (SynthID & C2PA)',
             status: 'danger',
-            valueLabel: `Anomali Tambalan RGB (Δ ${ocrReport.rgbPatch.maxDeltaRgb.toFixed(1)})`,
+            valueLabel: 'Ada Tambalan Warna di Sekitar Angka',
             explanation:
-              'Warna latar di sekitar angka nominal berbeda tajam dari latar struk sekitarnya.',
+              'Warna latar di belakang angka nominal terlihat belang dengan area sekitarnya.',
           }
         : {
             id: 'editor_trace',
-            label: 'Jejak Aplikasi Edit / AI',
+            label: 'Tanda Aplikasi Edit / AI (SynthID & C2PA)',
             status: 'clean',
-            valueLabel: 'Bersih dari Jejak Editor / AI',
+            valueLabel: 'Tidak Ditemukan Jejak Edit / AI',
             explanation:
-              'Pemindaian EXIF/XMP/chunk biner lokal bersih dari Canva, Photoshop, maupun generator AI.',
+              'Tidak ditemukan tanda Canva, Photoshop, SynthID, C2PA, maupun pembuat gambar AI di dalam file.',
           };
 
   const arithmeticSignal: CheckSignal =
     isApk || apkInspection?.hasSuspiciousSignals
       ? {
           id: 'arithmetic',
-          label: 'Izin & Tautan APK',
+          label: 'Keamanan File Aplikasi',
           status: 'danger',
           valueLabel: apkInspection?.dangerousPermissions.length
-            ? `${apkInspection.dangerousPermissions.length} Izin Sensitif Terdeteksi`
-            : 'Waspada Malware / Pencuri OTP',
+            ? `${apkInspection.dangerousPermissions.length} Izin Berbahaya Terdeteksi`
+            : 'Berisiko Mencuri OTP m-Banking',
           explanation:
             apkInspection?.guardWarning ??
-            'Paket APK meminta akses SMS/Aksesibilitas atau memuat kode eksekusi DEX. Jangan dipasang.',
+            'Aplikasi ini meminta akses sensitif (SMS/Aksesibilitas) atau memuat kode mencurigakan. Jangan dipasang!',
         }
       : pdfInspection?.hasSuspiciousUri || docxInspection?.hasSuspiciousSignals
         ? {
             id: 'arithmetic',
-            label: 'Konsistensi & Tautan Dokumen',
+            label: 'Isi & Link di Dokumen',
             status: 'danger',
-            valueLabel: `Ditemukan ${(pdfInspection?.uris.length ?? 0) + (docxInspection?.uris.length ?? 0)} Tautan / Anomali`,
+            valueLabel: `Ada ${(pdfInspection?.uris.length ?? 0) + (docxInspection?.uris.length ?? 0)} Link / Tanda Mencurigakan`,
             explanation:
               pdfInspection?.guardWarning ??
               docxInspection?.guardWarning ??
-              'Dokumen memuat tautan URL atau metadata tidak resmi. Jangan klik tautan di dalam dokumen.',
+              'Dokumen ini memuat link luar atau dibuat bukan dari sistem resmi. Jangan klik link di dalamnya.',
           }
         : qrisReport?.kind === 'qris' && qrisReport.crcValid === false
           ? {
               id: 'arithmetic',
-              label: 'Dekode QRIS & CRC-16',
+              label: 'Keaslian Kode QRIS',
               status: 'danger',
-              valueLabel: 'Checksum CRC-16 QRIS Gagal',
+              valueLabel: 'Kode QRIS Tidak Valid',
               explanation:
                 qrisReport.warning ??
-                'Payload QRIS tidak lolos validasi ISO/IEC 13239 CRC-16 CCITT.',
+                'Kode QRIS ini tidak cocok hitungannya—kemungkinan sudah diubah.',
             }
           : qrisReport?.isSuspiciousUrl
             ? {
                 id: 'arithmetic',
-                label: 'Dekode QRIS & Nominal',
+                label: 'Keamanan Kode QR',
                 status: 'danger',
-                valueLabel: 'QR Mengarah ke URL Mencurigakan',
-                explanation: qrisReport.warning ?? 'Waspadai modus quishing (QR phishing).',
+                valueLabel: 'QR Mengarah ke Link Mencurigakan',
+                explanation:
+                  qrisReport.warning ?? 'Kode QR ini bukan QRIS pembayaran resmi. Jangan buka link yang muncul.',
               }
             : ocrReport.status === 'mismatch'
               ? {
                   id: 'arithmetic',
-                  label: 'Konsistensi Hitungan (OCR)',
+                  label: 'Hitungan Angka di Struk',
                   status: 'danger',
-                  valueLabel: `Angka Tidak Sinkron (${formatRupiah(ocrReport.nominal ?? 0)} vs ${formatRupiah(ocrReport.total ?? 0)})`,
+                  valueLabel: `Angka Tidak Cocok (${formatRupiah(ocrReport.nominal ?? 0)} vs ${formatRupiah(ocrReport.total ?? 0)})`,
                   explanation:
-                    'Nominal yang terbaca pada header berbeda dengan rincian transfer di bawahnya.',
+                    'Nominal transfer tidak sama dengan rincian dan total yang tertulis di struk.',
                 }
               : ocrReport.status === 'matched'
                 ? {
                     id: 'arithmetic',
-                    label: qrisReport?.kind === 'qris' ? 'Konsistensi Hitungan & QRIS' : 'Konsistensi Hitungan (OCR)',
+                    label: qrisReport?.kind === 'qris' ? 'Hitungan Angka & QRIS' : 'Hitungan Angka di Struk',
                     status: 'clean',
                     valueLabel:
                       qrisReport?.kind === 'qris'
-                        ? `Cocok (${formatRupiah(ocrReport.total ?? 0)} · QRIS CRC-16 Valid)`
+                        ? `Cocok (${formatRupiah(ocrReport.total ?? 0)} · QRIS Asli)`
                         : `Cocok (${formatRupiah(ocrReport.total ?? 0)})`,
                     explanation: qrisReport?.merchantName
-                      ? `QRIS terdekode valid untuk merchant ${qrisReport.merchantName} (${qrisReport.merchantCity ?? 'ID'}).`
-                      : 'Nominal transfer, biaya admin, dan total akhir pada struk sinkron 100%.',
+                      ? `Kode QRIS valid untuk penerima "${qrisReport.merchantName}" (${qrisReport.merchantCity ?? 'ID'}).`
+                      : 'Angka nominal, biaya admin, dan total akhir di struk sudah cocok.',
                   }
                 : {
                     id: 'arithmetic',
-                    label: 'Konsistensi Hitungan',
+                    label: 'Hitungan Angka di Struk',
                     status: effectiveEditor ? 'warning' : 'clean',
                     valueLabel: effectiveEditor
-                      ? 'Wajib Cocokkan Mutasi'
-                      : 'Cocokkan Nominal di Struk',
+                      ? 'Wajib Cek Mutasi Bank'
+                      : 'Cocokkan Nominal dengan Mutasi',
                     explanation: qrisReport?.merchantName
-                      ? `QRIS terdekode (CRC-16 ${qrisReport.crcValid ? 'Valid' : 'Perlu Cek'}): ${qrisReport.merchantName}.`
-                      : 'Pemeriksaan biner, FFT 2D, dan piksel ELA selesai. Pastikan nominal sesuai mutasi Anda.',
+                      ? `QRIS terbaca untuk penerima "${qrisReport.merchantName}". Tetap pastikan uang masuk di rekening kamu.`
+                      : 'Pemeriksaan gambar selesai. Tetap pastikan uang benar-benar masuk di mutasi rekening kamu.',
                   };
 
   return [captureSignal, editorSignal, arithmeticSignal];
@@ -547,8 +568,21 @@ export async function runForensicPipeline(
 
   try {
     onProgress?.(1);
-    const safeFileName = sanitizeUntrustedString(file.name, 160) || 'berkas_bukti';
     const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+
+    // Layer 0: Strict File-Intake Guard (SVG block, Camouflaged APK, RTLO filename check)
+    const preIntake = inspectFileIntakeGuard(bytes, file);
+    if (preIntake.svgInfo.isSvgOrXml) {
+      zeroizeBuffer(bytes);
+      throw new SvgBlockedError(
+        preIntake.svgInfo.title ?? 'Format SVG Terdeteksi — Bukan Bukti Transfer Asli',
+        preIntake.svgInfo.body ??
+          'Bank dan e-wallet di Indonesia tidak pernah mengeluarkan bukti transfer berformat vektor (.svg).',
+      );
+    }
+
+    const safeFileName = preIntake.fileNameInfo.cleanName || 'berkas_bukti';
     const sha256Full = await computeSha256Hex(buffer);
     const sha256Short = sha256Full.slice(0, 8);
 
@@ -567,47 +601,48 @@ export async function runForensicPipeline(
 
     rateLimiter.recordScanStart();
 
-    const bytes = new Uint8Array(buffer);
-
-    // Layer 1: Binary Magic Bytes, JPEG EOI Trailing, PNG/JPEG chunk provenance
-    const binaryReport = scanBinaryAndProvenance(bytes, safeFileName);
+    // Layer 1: Async Binary Magic Bytes, JPEG EOI/APP11, PNG zTXt/caBX/eXIf, WebP chunks, & SynthID/C2PA scan
+    const binaryReport = await scanBinaryAndProvenanceAsync(bytes, safeFileName);
     const { magicByteInfo } = binaryReport;
+    const intake = inspectFileIntakeGuard(bytes, file, magicByteInfo.detectedFormat);
 
-  const lowerName = safeFileName.toLowerCase();
-  const isPdf =
-    magicByteInfo.detectedFormat === 'PDF' ||
-    file.type === 'application/pdf' ||
-    lowerName.endsWith('.pdf');
-  const isApk =
-    magicByteInfo.detectedFormat === 'APK' ||
-    file.type === 'application/vnd.android.package-archive' ||
-    lowerName.endsWith('.apk');
-  const isDocx =
-    !isApk &&
-    (magicByteInfo.detectedFormat === 'DOCX' || lowerName.endsWith('.docx'));
-  const isImage = !isPdf && !isDocx && !isApk;
+    const lowerName = safeFileName.toLowerCase();
+    const isPdf =
+      magicByteInfo.detectedFormat === 'PDF' ||
+      file.type === 'application/pdf' ||
+      lowerName.endsWith('.pdf');
+    const isApk =
+      intake.camouflagedApk.isCamouflagedApk ||
+      magicByteInfo.detectedFormat === 'APK' ||
+      file.type === 'application/vnd.android.package-archive' ||
+      lowerName.endsWith('.apk');
+    const isDocx =
+      !isApk &&
+      (magicByteInfo.detectedFormat === 'DOCX' || lowerName.endsWith('.docx'));
+    const isImage = !isPdf && !isDocx && !isApk;
 
-  // Layer 2 & 7: EXIF/XMP/IPTC/ICC/Timeline + PDF/DOCX/APK deep inspection
-  const [exifReport, pdfInspection, docxInspection, apkInspection] = await Promise.all([
-    isImage
-      ? analyzeExifAndTimeline(bytes, binaryReport, safeFileName)
-      : Promise.resolve<ExtendedMetadataReport>({
-          detectedEditor: binaryReport.detectedEditor,
-          detectedAiTrace: binaryReport.detectedAiTrace,
-          cameraSignals: [],
-          hasOpticalCameraTags: false,
-          opticalTags: [],
-          timelineDivergenceMinutes: null,
-          hasTimelineAnomaly: false,
-          hasIccProfile: false,
-        }),
-    isPdf ? parsePdfDocument(bytes) : Promise.resolve(undefined),
-    isDocx ? parseDocxDocument(bytes) : Promise.resolve(undefined),
-    isApk ? parseApkDocument(bytes) : Promise.resolve(undefined),
-  ]);
+    // Layer 2 & 7: EXIF/XMP/IPTC/ICC/Timeline + PDF/DOCX/APK deep inspection
+    const [exifReport, pdfInspection, docxInspection, apkInspection] = await Promise.all([
+      isImage
+        ? analyzeExifAndTimeline(bytes, binaryReport, safeFileName)
+        : Promise.resolve<ExtendedMetadataReport>({
+            detectedEditor: binaryReport.detectedEditor,
+            detectedAiTrace: binaryReport.detectedAiTrace,
+            cameraSignals: [],
+            hasOpticalCameraTags: false,
+            opticalTags: [],
+            timelineDivergenceMinutes: null,
+            hasTimelineAnomaly: false,
+            hasIccProfile: false,
+            aiDetails: binaryReport.aiDetails,
+          }),
+      isPdf ? parsePdfDocument(bytes) : Promise.resolve(undefined),
+      isDocx ? parseDocxDocument(bytes) : Promise.resolve(undefined),
+      isApk ? parseApkDocument(bytes) : Promise.resolve(undefined),
+    ]);
 
-  // Explicitly wipe raw uploaded binary buffer from RAM once structural parsers finish
-  zeroizeBuffer(bytes);
+    // Explicitly wipe raw uploaded binary buffer from RAM once structural parsers finish
+    zeroizeBuffer(bytes);
 
   const ramPreview = isImage ? await fileToRamImageDataUrl(file) : null;
   const imageUrl = ramPreview?.dataUrl ?? '';
@@ -705,10 +740,20 @@ export async function runForensicPipeline(
 
   const staleOrCropped = fraudAlerts.some((a) => a.id === 'stale_or_cropped' && a.triggered);
 
+  const chatCompression = detectChatRecompression(
+    safeFileName,
+    ela ? { width: ela.width, height: ela.height } : ramPreview ? { width: ramPreview.width, height: ramPreview.height } : undefined,
+    exifReport,
+    isImage,
+  );
+
+  const hasTrailingOrPolyglot =
+    binaryReport.hasTrailingAnomaly || intake.polyglotInfo.hasPolyglotSmuggling;
+
   const evaluated = computeWeightedForensicVerdict({
     magicByteInfo,
     trailingBytesAfterEoi: binaryReport.trailingBytesAfterEoi,
-    hasTrailingAnomaly: binaryReport.hasTrailingAnomaly,
+    hasTrailingAnomaly: hasTrailingOrPolyglot,
     detectedAiTrace: exifReport.detectedAiTrace,
     detectedEditor: effectiveEditor,
     hasOpticalCameraTags: exifReport.hasOpticalCameraTags,
@@ -732,6 +777,7 @@ export async function runForensicPipeline(
     apkInspection,
     isDocx,
     isApk,
+    isCamouflagedApk: intake.camouflagedApk.isCamouflagedApk,
     isRecaptureHint: isRecapture && !exifReport.hasOpticalCameraTags,
     staleOrCropped,
   });
@@ -759,7 +805,7 @@ export async function runForensicPipeline(
       y: Math.max(0.02, b.y0 / ela.height - 0.02),
       width: Math.min(0.85, (b.x1 - b.x0) / ela.width + 0.06),
       height: Math.min(0.35, (b.y1 - b.y0) / ela.height + 0.04),
-      label: `Tambalan RGB Δ${ocrReport.rgbPatch.maxDeltaRgb.toFixed(0)}`,
+      label: 'Tambalan Warna di Sekitar Angka',
       severity: 'danger',
     });
   }
@@ -773,7 +819,7 @@ export async function runForensicPipeline(
       height: 0.16,
       label:
         evaluated.verdict === 'TERDETEKSI_EDITAN'
-          ? 'Fokus Cek Nominal (ELA)'
+          ? 'Fokus Cek Nominal'
           : 'Area Nominal Fokus Cek',
       severity: evaluated.verdict === 'TERDETEKSI_EDITAN' ? 'danger' : 'warning',
     });
@@ -799,6 +845,27 @@ export async function runForensicPipeline(
       isApk,
       magicByteInfo,
       exifReport,
+      aiProvenance: exifReport.aiDetails,
+      chatCompression: chatCompression.isChatCompressed
+        ? {
+            isChatCompressed: true,
+            chatApp: chatCompression.chatApp,
+            notice: chatCompression.notice,
+            actionAdvice: chatCompression.actionAdvice,
+          }
+        : undefined,
+      intakeWarnings:
+        intake.fileNameInfo.hasRtloSpoofing ||
+        intake.polyglotInfo.hasPolyglotSmuggling ||
+        intake.camouflagedApk.isCamouflagedApk
+          ? {
+              hasRtloSpoofing: intake.fileNameInfo.hasRtloSpoofing,
+              rtloWarning: intake.fileNameInfo.warning,
+              hasPolyglotSmuggling: intake.polyglotInfo.hasPolyglotSmuggling,
+              polyglotWarning: intake.polyglotInfo.warning,
+              isCamouflagedApk: intake.camouflagedApk.isCamouflagedApk,
+            }
+          : undefined,
       qrisReport: qrisReport ?? undefined,
       ocrReport,
       pdfInspection,

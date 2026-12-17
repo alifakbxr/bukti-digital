@@ -6,9 +6,11 @@ import {
   ChevronDown,
   ChevronUp,
   Cpu,
+  MessageCircleWarning,
   QrCode,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import { defangUrl } from '../security/sanitizer';
@@ -61,6 +63,8 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
       result.exifReport?.exposureTime,
   );
 
+  const aiProv = result.aiProvenance;
+
   return (
     <div className="space-y-3.5" data-testid="verdict-card" data-verdict={result.verdict}>
       {/* Status Banner Card */}
@@ -78,9 +82,9 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
             </span>
           </div>
           <div className="flex items-center gap-2 text-[11px] text-[#6B7280] font-mono-tabular whitespace-nowrap">
-            <span className="font-sans font-semibold text-[#111827]">{result.engineBadge}</span>
+            <span className="font-sans font-semibold text-[#111827]">Dicek di Perangkat Kamu</span>
             <span aria-hidden="true">·</span>
-            <span>SHA256:{result.sha256Short}</span>
+            <span>Kode:{result.sha256Short}</span>
           </div>
         </div>
 
@@ -100,31 +104,134 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
               <span aria-hidden="true">·</span>
               <span
                 className={
-                  result.magicByteInfo.extensionMatch ? 'text-[#059669]' : 'text-[#DC2626] font-semibold'
+                  result.magicByteInfo.extensionMatch
+                    ? 'text-[#059669]'
+                    : 'text-[#DC2626] font-semibold'
                 }
               >
-                Biner: {result.magicByteInfo.detectedFormat}
+                Format Asli: {result.magicByteInfo.detectedFormat}
               </span>
             </>
           )}
         </div>
 
-        {/* Camera EXIF Details (if captured from physical lens) */}
+        {/* File-Intake Spoofing / Hidden Payload Warnings */}
+        {result.intakeWarnings &&
+          (result.intakeWarnings.hasRtloSpoofing ||
+            result.intakeWarnings.hasPolyglotSmuggling) && (
+            <div
+              data-testid="intake-warning-panel"
+              className="mt-2.5 rounded-xl border border-[#FECACA] bg-white/90 p-2.5 text-[12px] text-[#DC2626] space-y-1"
+            >
+              <div className="font-bold flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Peringatan Keamanan File</span>
+              </div>
+              {result.intakeWarnings.hasRtloSpoofing && (
+                <p className="text-[#111827] leading-snug">
+                  Nama file ini memakai karakter khusus tersembunyi untuk membalik teks agar
+                  terlihat seperti foto atau dokumen biasa.
+                </p>
+              )}
+              {result.intakeWarnings.hasPolyglotSmuggling && (
+                <p className="text-[#111827] leading-snug">
+                  Ada data tambahan tersembunyi berukuran besar di bagian akhir file gambar ini.
+                  Jangan lanjutkan sebelum dana masuk mutasi rekening kamu.
+                </p>
+              )}
+            </div>
+          )}
+
+        {/* WhatsApp / Chat Compression Context Banner */}
+        {result.chatCompression?.isChatCompressed && (
+          <div
+            data-testid="chat-compression-notice"
+            className="mt-2.5 rounded-xl border border-[#FDE68A] bg-white/90 p-2.5 text-[12px] text-[#111827] space-y-1"
+          >
+            <div className="font-semibold flex items-center gap-1.5 text-[#D97706]">
+              <MessageCircleWarning className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Dikirim Lewat {result.chatCompression.chatApp ?? 'Aplikasi Chat'}</span>
+            </div>
+            <p className="leading-snug text-[#4B5563]">
+              Gambar ini tampak sudah dikecilkan otomatis oleh aplikasi chat (seperti WhatsApp),
+              sehingga jejak edit lama atau label AI bisa tertutup. Minta pengirim kirim ulang lewat
+              menu <strong>Dokumen / HD</strong> supaya lebih jelas dicek.
+            </p>
+          </div>
+        )}
+
+        {/* SynthID & AI Provenance Inspection Panel */}
+        {aiProv && (
+          <div
+            data-testid="ai-provenance-panel"
+            className={`mt-2.5 rounded-xl border p-2.5 text-[12px] space-y-1 ${
+              aiProv.detected
+                ? 'border-[#FECACA] bg-white/95 text-[#111827]'
+                : 'border-black/10 bg-white/85 text-[#111827]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold flex items-center gap-1.5">
+                <Sparkles
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    aiProv.detected ? 'text-[#DC2626]' : 'text-[#059669]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>Cek Gambar AI &amp; Google SynthID</span>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${
+                  aiProv.detected
+                    ? 'bg-[#DC2626] text-white'
+                    : 'bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]'
+                }`}
+              >
+                {aiProv.detected
+                  ? aiProv.synthIdDetected
+                    ? 'TERDETEKSI SYNTHID / AI'
+                    : 'TERDETEKSI TANDA AI'
+                  : 'TIDAK ADA TANDA AI DI FILE'}
+              </span>
+            </div>
+
+            {aiProv.detected ? (
+              <div className="space-y-1">
+                <p className="text-[#DC2626] font-medium leading-snug">
+                  Ditemukan label resmi pembuat gambar AI: <strong>{aiProv.label}</strong>.
+                </p>
+                {aiProv.matchedSignals.length > 0 && (
+                  <p className="text-[11px] text-[#4B5563]">
+                    Tanda yang cocok: {aiProv.matchedSignals.join(' · ')}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#6B7280] leading-snug">
+                Tidak ditemukan label Google SynthID, Content Credentials (C2PA), ChatGPT, Firefly,
+                Midjourney, maupun pembuat gambar AI lain di file ini.{' '}
+                {!result.isPdf &&
+                  !result.isDocx &&
+                  !result.isApk &&
+                  'Catatan: kalau gambar pernah dikirim lewat chat biasa atau di-screenshot ulang, label AI asli bisa ikut terhapus.'}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Camera Details (if captured from physical lens) */}
         {hasCameraMeta && result.exifReport && (
           <div className="mt-2.5 rounded-xl border border-black/10 bg-white/80 p-2.5 text-[11px] text-[#111827] space-y-1">
             <div className="font-semibold flex items-center gap-1.5">
               <Camera className="w-3.5 h-3.5 text-[#D97706]" aria-hidden="true" />
-              <span>Detail EXIF Kamera (exifr)</span>
+              <span>Info Kamera Pemotret</span>
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[#6B7280] font-mono-tabular">
-              {result.exifReport.make && <span>Make: {result.exifReport.make}</span>}
-              {result.exifReport.model && <span>Model: {result.exifReport.model}</span>}
+              {result.exifReport.make && <span>Merek: {result.exifReport.make}</span>}
+              {result.exifReport.model && <span>Tipe HP: {result.exifReport.model}</span>}
               {result.exifReport.lensModel && <span>Lensa: {result.exifReport.lensModel}</span>}
-              {result.exifReport.exposureTime && (
-                <span>Exposure: {result.exifReport.exposureTime}</span>
-              )}
               {result.exifReport.dateTimeOriginal && (
-                <span>Diambil: {result.exifReport.dateTimeOriginal}</span>
+                <span>Waktu Foto: {result.exifReport.dateTimeOriginal}</span>
               )}
             </div>
           </div>
@@ -140,28 +247,28 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
               <QrCode className="w-3.5 h-3.5 text-[#111827]" aria-hidden="true" />
               <span>
                 {result.qrisReport.kind === 'qris'
-                  ? 'Hasil Dekode QRIS EMVCo (jsQR)'
+                  ? 'Info Kode QRIS Terbaca'
                   : result.qrisReport.kind === 'url'
-                    ? 'QR Code Berisi Tautan URL (jsQR)'
-                    : 'Hasil Dekode QR Code (jsQR)'}
+                    ? 'Kode QR Berisi Link Website'
+                    : 'Info Kode QR Terbaca'}
               </span>
             </div>
             {result.qrisReport.kind === 'qris' ? (
               <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[#6B7280] font-mono-tabular">
                 {result.qrisReport.merchantName && (
                   <span>
-                    Merchant (Tag 59):{' '}
+                    Nama Penerima:{' '}
                     <strong className="text-[#111827]">{result.qrisReport.merchantName}</strong>
                   </span>
                 )}
                 {result.qrisReport.merchantCity && (
-                  <span>Kota (Tag 60): {result.qrisReport.merchantCity}</span>
+                  <span>Kota: {result.qrisReport.merchantCity}</span>
                 )}
                 {typeof result.qrisReport.amount === 'number' && (
                   <span>Nominal QRIS: {formatRupiah(result.qrisReport.amount)}</span>
                 )}
                 {result.qrisReport.acquirerDomain && (
-                  <span>Acquirer: {result.qrisReport.acquirerDomain}</span>
+                  <span>Penyelenggara: {result.qrisReport.acquirerDomain}</span>
                 )}
                 {typeof result.qrisReport.crcValid === 'boolean' && (
                   <span
@@ -169,9 +276,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
                       result.qrisReport.crcValid ? 'text-[#059669]' : 'text-[#DC2626]'
                     }`}
                   >
-                    {result.qrisReport.crcValid
-                      ? `CRC-16 Valid (${result.qrisReport.crcActual ?? 'OK'})`
-                      : `CRC-16 Gagal (${result.qrisReport.crcActual ?? '?'} ≠ ${result.qrisReport.crcExpected ?? '?'})`}
+                    {result.qrisReport.crcValid ? 'Kode QRIS Valid' : 'Kode QRIS Tidak Valid'}
                   </span>
                 )}
               </div>
@@ -195,23 +300,27 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
             data-testid="pdf-inspector-panel"
             className="mt-2.5 rounded-xl border border-black/10 bg-white/85 p-2.5 text-[11px] text-[#111827] space-y-1"
           >
-            <div className="font-semibold">Metadata Dokumen PDF (pdfjs-dist)</div>
+            <div className="font-semibold">Info Dokumen PDF</div>
             <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[#6B7280] font-mono-tabular">
               {typeof result.pdfInspection.pageCount === 'number' && (
                 <span>Halaman: {result.pdfInspection.pageCount}</span>
               )}
-              {result.pdfInspection.creator && <span>Pembuat: {result.pdfInspection.creator}</span>}
-              {result.pdfInspection.producer && <span>Producer: {result.pdfInspection.producer}</span>}
+              {result.pdfInspection.creator && (
+                <span>Dibuat pakai: {result.pdfInspection.creator}</span>
+              )}
+              {result.pdfInspection.producer && (
+                <span>Aplikasi: {result.pdfInspection.producer}</span>
+              )}
               {result.pdfInspection.creationDate && (
-                <span>Dibuat: {result.pdfInspection.creationDate}</span>
+                <span>Tanggal Buat: {result.pdfInspection.creationDate}</span>
               )}
               {result.pdfInspection.modDate && (
-                <span>Diubah: {result.pdfInspection.modDate}</span>
+                <span>Tanggal Ubah: {result.pdfInspection.modDate}</span>
               )}
             </div>
             {result.pdfInspection.uris.length > 0 && (
               <div className="text-[#DC2626] font-medium font-mono-tabular break-all">
-                Tautan tersemat (non-aktif):{' '}
+                Link di dalam file (dinonaktifkan):{' '}
                 {result.pdfInspection.uris.map((u) => defangUrl(u)).join(', ')}
               </div>
             )}
@@ -220,7 +329,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
             )}
             {result.pdfInspection.textPreview && (
               <p className="text-[#6B7280] line-clamp-2">
-                Cuplikan teks: {result.pdfInspection.textPreview}
+                Cuplikan isi: {result.pdfInspection.textPreview}
               </p>
             )}
           </div>
@@ -232,11 +341,11 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
             data-testid="docx-inspector-panel"
             className="mt-2.5 rounded-xl border border-black/10 bg-white/85 p-2.5 text-[11px] text-[#111827] space-y-1"
           >
-            <div className="font-semibold">Metadata Dokumen DOCX (JSZip)</div>
+            <div className="font-semibold">Info Dokumen DOCX</div>
             <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[#6B7280] font-mono-tabular">
               {result.docxInspection.creator && <span>Pembuat: {result.docxInspection.creator}</span>}
               {result.docxInspection.lastModifiedBy && (
-                <span>Diubah oleh: {result.docxInspection.lastModifiedBy}</span>
+                <span>Terakhir diubah: {result.docxInspection.lastModifiedBy}</span>
               )}
               {result.docxInspection.application && (
                 <span>Aplikasi: {result.docxInspection.application}</span>
@@ -245,7 +354,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
             </div>
             {result.docxInspection.uris.length > 0 && (
               <div className="text-[#DC2626] font-medium font-mono-tabular break-all">
-                Tautan eksternal (non-aktif):{' '}
+                Link luar di file (dinonaktifkan):{' '}
                 {result.docxInspection.uris.map((u) => defangUrl(u)).join(', ')}
               </div>
             )}
@@ -267,15 +376,15 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
             className="mt-2.5 rounded-xl border border-[#FECACA] bg-white/90 p-2.5 text-[11px] text-[#111827] space-y-1"
           >
             <div className="font-semibold text-[#DC2626]">
-              Pemeriksa Paket Aplikasi Android (APK · JSZip)
+              Info File Aplikasi Android (.apk)
             </div>
             <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[#6B7280] font-mono-tabular">
-              <span>Entri ZIP: {result.apkInspection.entryCount}</span>
+              <span>Jumlah File: {result.apkInspection.entryCount}</span>
               <span>
-                Manifest: {result.apkInspection.hasAndroidManifest ? 'Ada' : 'Tidak ada'}
+                Manifest Android: {result.apkInspection.hasAndroidManifest ? 'Ada' : 'Tidak ada'}
               </span>
               <span>
-                Kode DEX: {result.apkInspection.hasClassesDex ? 'Ada' : 'Tidak ada'}
+                Kode Program: {result.apkInspection.hasClassesDex ? 'Ada' : 'Tidak ada'}
               </span>
             </div>
             {result.apkInspection.dangerousPermissions.length > 0 && (
@@ -285,12 +394,12 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
             )}
             {result.apkInspection.suspiciousKeywords.length > 0 && (
               <div className="text-[#DC2626] font-medium">
-                Indikasi Modus: {result.apkInspection.suspiciousKeywords.join(', ')}
+                Ciri Modus Penipuan: {result.apkInspection.suspiciousKeywords.join(', ')}
               </div>
             )}
             {result.apkInspection.uris.length > 0 && (
               <div className="text-[#DC2626] font-medium font-mono-tabular break-all">
-                URL Tersemat (non-aktif):{' '}
+                Link di dalam APK (dinonaktifkan):{' '}
                 {result.apkInspection.uris.map((u) => defangUrl(u)).join(', ')}
               </div>
             )}
@@ -307,7 +416,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
         className="rounded-2xl border border-[#E5E7EB] bg-white p-4"
       >
         <h3 id="three-checks-heading" className="text-[13px] font-bold text-[#111827] mb-3">
-          3 Pemeriksaan Utama
+          3 Hal Utama yang Dicek
         </h3>
         <ul className="divide-y divide-[#E5E7EB]">
           {result.signals.map((signal) => (
@@ -337,10 +446,10 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
         </ul>
       </section>
 
-      {/* Collapsible Bukti Pemeriksaan Teknis (Ringkas) */}
+      {/* Collapsible Detail Teknis (Untuk Ahli) */}
       {result.technicalEvidence && (
         <section
-          aria-label="Bukti pemeriksaan teknis ringkas"
+          aria-label="Detail teknis untuk ahli"
           className="rounded-2xl border border-[#E5E7EB] bg-white overflow-hidden"
         >
           <button
@@ -352,7 +461,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
           >
             <span className="inline-flex items-center gap-2 text-[13px] font-bold text-[#111827]">
               <Cpu className="w-4 h-4 text-[#6B7280] shrink-0" aria-hidden="true" />
-              <span>Bukti Pemeriksaan Teknis (Ringkas)</span>
+              <span>Detail Teknis (Untuk Ahli)</span>
             </span>
             <span className="inline-flex items-center gap-2 text-[11px] font-mono-tabular font-semibold text-[#6B7280] shrink-0">
               <span>Skor Risiko {result.technicalEvidence.riskScore}/100</span>
@@ -389,7 +498,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
                 </div>
 
                 <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2">
-                  <dt className="text-[#6B7280]">Tambalan RGB & Baseline OCR</dt>
+                  <dt className="text-[#6B7280]">Tambalan RGB &amp; Baseline OCR</dt>
                   <dd className="mt-0.5 font-mono-tabular font-semibold text-[#111827]">
                     {result.technicalEvidence.rgbPatchMaxDelta !== null
                       ? `ΔRGB ${result.technicalEvidence.rgbPatchMaxDelta.toFixed(1)} · |Δy| ${result.technicalEvidence.baselineMaxDeltaPx?.toFixed(1) ?? '0.0'}px`
@@ -398,7 +507,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
                 </div>
 
                 <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2">
-                  <dt className="text-[#6B7280]">EXIF Kamera & Kronologi</dt>
+                  <dt className="text-[#6B7280]">EXIF Kamera &amp; Kronologi</dt>
                   <dd className="mt-0.5 font-mono-tabular font-semibold text-[#111827]">
                     {result.technicalEvidence.opticalCameraTags.length > 0
                       ? result.technicalEvidence.opticalCameraTags.slice(0, 2).join(', ')
@@ -411,7 +520,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
                 </div>
 
                 <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2">
-                  <dt className="text-[#6B7280]">Status QRIS & CRC-16</dt>
+                  <dt className="text-[#6B7280]">Status QRIS &amp; CRC-16</dt>
                   <dd
                     className={`mt-0.5 font-mono-tabular font-semibold ${
                       result.technicalEvidence.qrisCrcValid === false
@@ -430,7 +539,7 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
                 </div>
 
                 <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2">
-                  <dt className="text-[#6B7280]">Hash & Biner / EOI Trailing</dt>
+                  <dt className="text-[#6B7280]">Hash &amp; Biner / EOI Trailing</dt>
                   <dd className="mt-0.5 font-mono-tabular font-semibold text-[#111827]">
                     {result.magicByteInfo?.detectedFormat ?? 'Digital'} ·{' '}
                     {result.technicalEvidence.trailingBytesAfterEoi !== null
@@ -439,6 +548,26 @@ export const VerdictCard: React.FC<VerdictCardProps> = ({ result }) => {
                   </dd>
                 </div>
               </dl>
+
+              {aiProv && (
+                <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 space-y-1">
+                  <div className="font-semibold text-[#111827]">
+                    Forensik Provenance AI (SynthID / C2PA / IPTC)
+                  </div>
+                  <div className="font-mono-tabular text-[#6B7280]">
+                    Kontainer diperiksa:{' '}
+                    {aiProv.checkedContainers.length > 0
+                      ? aiProv.checkedContainers.join(', ')
+                      : 'Header & EXIF/XMP standar'}
+                  </div>
+                  {aiProv.matchedSignals.length > 0 && (
+                    <div className="font-mono-tabular text-[#DC2626] font-semibold">
+                      Sinyal AI: {aiProv.matchedSignals.join(', ')}
+                    </div>
+                  )}
+                  <p className="text-[#6B7280] leading-snug">{aiProv.note}</p>
+                </div>
+              )}
 
               {result.technicalEvidence.hardOverrides.length > 0 && (
                 <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-[#DC2626]">

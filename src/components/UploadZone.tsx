@@ -6,6 +6,7 @@ import {
   Clock,
   FileUp,
   Lock,
+  ShieldAlert,
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import {
 interface UploadZoneProps {
   onFileSelected: (file: File) => void;
   errorMessage: string | null;
+  svgBlockedWarning?: { title: string; body: string } | null;
   memoryWipedNotice?: string | null;
   onOpenPrivacyModal: () => void;
   isScanning?: boolean;
@@ -24,6 +26,7 @@ const SUPPORTED_FORMAT_BADGES = ['JPG', 'PNG', 'WebP', 'PDF', 'DOCX', 'APK'] as 
 export const UploadZone: React.FC<UploadZoneProps> = ({
   onFileSelected,
   errorMessage,
+  svgBlockedWarning = null,
   memoryWipedNotice,
   onOpenPrivacyModal,
   isScanning = false,
@@ -42,7 +45,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
 
   return (
     <div className="max-w-2xl mx-auto space-y-4">
-      {/* Interactive Zero-Storage Privacy & Offline Trust Row */}
+      {/* Interactive Privacy & Offline Trust Row */}
       <div className="flex flex-wrap items-center justify-center gap-2">
         <button
           type="button"
@@ -50,12 +53,12 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
           className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-emerald-100/70 px-3.5 py-1 text-[11px] sm:text-[12px] font-semibold text-[#059669] transition-colors cursor-pointer"
         >
           <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>Zero-Storage RAM • Bukti Privasi</span>
+          <span>100% Gratis • File Nggak Dikirim ke Server</span>
         </button>
 
         <span className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-3.5 py-1 text-[11px] sm:text-[12px] font-semibold text-[#111827]">
           <WifiOff className="w-3.5 h-3.5 text-[#059669] shrink-0" aria-hidden="true" />
-          <span>Mode Pesawat / Offline Ready</span>
+          <span>Bisa Dipakai Saat Offline / Mode Pesawat</span>
         </span>
       </div>
 
@@ -70,7 +73,7 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
         </div>
       )}
 
-      {/* Main Production Upload Card */}
+      {/* Main Upload Card */}
       <section aria-labelledby="upload-heading">
         <div
           onDragOver={(e) => {
@@ -94,18 +97,18 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
 
             <h2
               id="upload-heading"
-              className="text-[19px] sm:text-[23px] font-bold text-[#111827] tracking-tight text-balance max-w-lg"
+              className="text-[20px] sm:text-[24px] font-bold text-[#111827] tracking-tight text-balance max-w-lg"
             >
-              Cek Keaslian Bukti Transfer, QRIS &amp; File Mencurigakan
+              Cek Dulu Sebelum Percaya
             </h2>
-            <p className="mt-2.5 text-[13px] sm:text-[14px] leading-relaxed text-[#6B7280] max-w-lg">
-              100% gratis, berjalan langsung di perangkatmu. File tidak pernah dikirim ke server dan
-              langsung dihapus dari memori.
+            <p className="mt-2 text-[13px] sm:text-[14px] leading-relaxed text-[#6B7280] max-w-lg">
+              Pastikan bukti transfer, QRIS, atau file dari WhatsApp benar-benar asli—bukan editan,
+              buatan AI (SynthID), atau jebakan penipu.
             </p>
 
             {/* Supported Format Badges */}
             <div
-              aria-label="Format berkas yang didukung"
+              aria-label="Format file yang bisa dicek"
               className="mt-4 flex flex-wrap items-center justify-center gap-1.5"
             >
               {SUPPORTED_FORMAT_BADGES.map((fmt) => (
@@ -117,8 +120,12 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
                 </span>
               ))}
             </div>
-            <p className="mt-1.5 text-[11px] text-[#6B7280]">
-              Gambar &amp; Dokumen maks 20 MB · File APK maks 35 MB
+            <p className="mt-2 text-[12px] font-medium text-[#111827]">
+              Pilih atau Tarik Bukti ke Sini
+            </p>
+            <p className="mt-1 text-[11px] text-[#6B7280] max-w-md leading-relaxed">
+              Bisa cek foto struk transfer, screenshot m-banking, QRIS, dokumen PDF, atau file
+              mencurigakan (maks 20 MB · file APK maks 35 MB).
             </p>
 
             <input
@@ -171,12 +178,32 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
                 }`}
               >
                 <Camera className="w-4 h-4 shrink-0 text-[#6B7280]" aria-hidden="true" />
-                <span>Foto Kamera</span>
+                <span>Ambil Foto</span>
               </button>
             </div>
+
+            <p className="mt-4 text-[11px] text-[#059669] font-medium">
+              Tenang, file cuma dicek langsung di HP/laptop kamu dan otomatis hilang saat halaman
+              ditutup.
+            </p>
           </div>
         </div>
       </section>
+
+      {/* Dedicated Blocked SVG / XML Fraud Alert */}
+      {svgBlockedWarning && (
+        <div
+          role="alert"
+          data-testid="svg-blocked-alert"
+          className="rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-4 flex items-start gap-3 text-[#DC2626]"
+        >
+          <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-1">
+            <h3 className="text-[14px] font-bold leading-snug">{svgBlockedWarning.title}</h3>
+            <p className="text-[13px] text-[#111827] leading-relaxed">{svgBlockedWarning.body}</p>
+          </div>
+        </div>
+      )}
 
       {/* Rate-Limit Countdown Banner */}
       {rateLimitCountdown !== null && rateLimitCountdown > 0 && (
@@ -187,14 +214,15 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
         >
           <Clock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <p className="text-[13px] font-medium leading-snug">
-            Aktivitas terlalu cepat terdeteksi. Mohon tunggu{' '}
-            <strong className="font-mono-tabular font-bold">{rateLimitCountdown} detik</strong> sebelum memindai file berikutnya.
+            Kamu terlalu cepat mengunggah file. Tunggu{' '}
+            <strong className="font-mono-tabular font-bold">{rateLimitCountdown} detik</strong>{' '}
+            sebelum cek bukti berikutnya.
           </p>
         </div>
       )}
 
       {/* Error Alert */}
-      {errorMessage && !rateLimitCountdown && (
+      {errorMessage && !svgBlockedWarning && !rateLimitCountdown && (
         <div
           role="alert"
           data-testid="upload-error-alert"
@@ -205,14 +233,14 @@ export const UploadZone: React.FC<UploadZoneProps> = ({
         </div>
       )}
 
-      {/* Calm Technical Scope Note */}
+      {/* Calm Support Note */}
       <div className="rounded-2xl border border-[#E5E7EB] bg-white px-4 py-3.5 flex items-start gap-3 text-[12px] text-[#6B7280] leading-relaxed">
         <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" aria-hidden="true" />
         <p>
-          Mendukung BCA, Mandiri, BRI, BNI/wondr, BSI, SeaBank, Bank Jago, QRIS, GoPay, DANA, OVO,
-          serta deteksi surat palsu PDF/DOCX dan file undangan/resi{' '}
-          <span className="font-mono-tabular font-semibold text-[#111827]">.apk</span>. Nomor
-          rekening 9–20 digit disensor otomatis sebelum disalin.
+          Bisa cek struk BCA, Mandiri, BRI, BNI/wondr, BSI, SeaBank, Bank Jago, QRIS, GoPay, DANA,
+          OVO, gambar AI (Google SynthID, C2PA, ChatGPT, Midjourney), surat palsu PDF/DOCX, &amp;
+          file jebakan <span className="font-mono-tabular font-semibold text-[#111827]">.apk</span>.
+          Nomor rekening otomatis disensor sebelum kamu salin.
         </p>
       </div>
     </div>

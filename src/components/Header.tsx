@@ -102,12 +102,12 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               data-testid="header-free-badge"
               onClick={onOpenPrivacyModal}
-              aria-label="100% Gratis, Tanpa Batas, Privasi End-to-End — Buka Audit Zero-Storage"
+              aria-label="100% Gratis, File Tidak Dikirim ke Server — Buka Bukti Privasi"
               className="min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-full border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-emerald-100/70 text-[11px] sm:text-[12px] font-semibold text-[#059669] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">100% Gratis • Tanpa Batas • Privasi E2E</span>
-              <span className="sm:hidden">100% Gratis • E2E</span>
+              <span className="hidden sm:inline">100% Gratis • File Nggak Dikirim ke Server</span>
+              <span className="sm:hidden">100% Gratis</span>
             </button>
           </div>
         </div>

@@ -143,3 +143,41 @@ export function triggerDownloadOrProvideFallback(
     };
   }
 }
+
+/**
+ * Safe data-URL download with press-and-hold fallback for social in-app browsers.
+ */
+export function triggerDataUrlDownloadOrFallback(
+  dataUrl: string,
+  filename: string,
+): { downloadTriggered: boolean; dataUrl: string; requiresPressAndHold: boolean } {
+  const { isInApp } = detectInAppBrowser();
+  if (isInApp) {
+    return {
+      downloadTriggered: false,
+      dataUrl,
+      requiresPressAndHold: true,
+    };
+  }
+
+  try {
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = filename || 'segel-bukti-digital.png';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return {
+      downloadTriggered: true,
+      dataUrl,
+      requiresPressAndHold: false,
+    };
+  } catch {
+    return {
+      downloadTriggered: false,
+      dataUrl,
+      requiresPressAndHold: true,
+    };
+  }
+}

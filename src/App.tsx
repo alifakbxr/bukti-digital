@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, Lock, RotateCcw, Trash2, WifiOff } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Copy, ExternalLink, Lock, RotateCcw, Trash2, WifiOff, X } from 'lucide-react';
 import { FraudRadarCard } from './components/FraudRadarCard';
 import { Header, type ActiveTab } from './components/Header';
 import { PixelInspector } from './components/PixelInspector';
@@ -9,13 +9,14 @@ import { ScanningState } from './components/ScanningState';
 import { SealStudio } from './components/SealStudio';
 import { UploadZone } from './components/UploadZone';
 import { VerdictCard } from './components/VerdictCard';
+import { SvgBlockedError } from './forensics/pipeline';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall';
 import { rateLimiter } from './security/rateLimiter';
 import { verifyReceiptFile } from './services/verifyService';
 import type { VerificationResult } from './types/verification';
+import { copyTextBulletproof, detectInAppBrowser } from './utils/browserCompat';
 import {
   buildWhatsAppSummary,
-  copyTextReliably,
   validateUploadFile,
 } from './utils/forensicHelpers';
 import {
@@ -28,14 +29,20 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('cek');
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
+  const [dismissInAppTip, setDismissInAppTip] = useState(false);
 
   const [scanStep, setScanStep] = useState<number>(0);
   const [scanningFileName, setScanningFileName] = useState<string>('');
   const [result, setResult] = useState<VerificationResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [svgBlockedWarning, setSvgBlockedWarning] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
   const [rateLimitCountdown, setRateLimitCountdown] = useState<number | null>(null);
   const [memoryWipedNotice, setMemoryWipedNotice] = useState<string | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const resultRef = useRef<VerificationResult | null>(null);
@@ -43,6 +50,7 @@ export default function App() {
 
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const inAppInfo = useMemo(() => detectInAppBrowser(), []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -74,6 +82,8 @@ export default function App() {
       setResult(null);
       setScanningFileName('');
       setRateLimitCountdown(null);
+      setSvgBlockedWarning(null);
+      setCopyFallbackText(null);
     };
     window.addEventListener('pagehide', handleTabTeardown);
     window.addEventListener('beforeunload', handleTabTeardown);
@@ -96,6 +106,7 @@ export default function App() {
 
   const handleFileSelected = async (file: File) => {
     setErrorMsg(null);
+    setSvgBlockedWarning(null);
     setMemoryWipedNotice(null);
 
     // 1. Sliding window & cooldown check
@@ -104,17 +115,24 @@ export default function App() {
       if (rateCheck.waitSeconds) {
         setRateLimitCountdown(rateCheck.waitSeconds);
       }
-      setErrorMsg(rateCheck.reason ?? 'Batas frekuensi pemindaian tercapai.');
+      setErrorMsg(rateCheck.reason ?? 'Batas frekuensi pengecekan tercapai.');
       return;
     }
 
     // 2. Validate file format & resource limits
     const check = validateUploadFile(file);
     if (!check.valid) {
+      if (/svg/i.test(file.name) || file.type === 'image/svg+xml') {
+        setSvgBlockedWarning({
+          title: 'Format SVG Terdeteksi — Bukan Bukti Transfer Asli',
+          body: 'Bank dan e-wallet di Indonesia tidak pernah mengeluarkan bukti transfer berformat vektor (.svg). File SVG yang dikirim lewat chat sering dipakai untuk memalsukan struk atau menyisipkan skrip berbahaya.',
+        });
+        return;
+      }
       const inv = rateLimiter.recordInvalidAttempt();
       if (!inv.allowed && inv.waitSeconds) {
         setRateLimitCountdown(inv.waitSeconds);
-        setErrorMsg(inv.reason ?? 'Terlalu banyak percobaan berkas tidak valid.');
+        setErrorMsg(inv.reason ?? 'Terlalu banyak percobaan file tidak valid.');
       } else {
         setErrorMsg(check.error ?? 'File tidak valid.');
       }
@@ -123,7 +141,7 @@ export default function App() {
 
     // 3. Concurrency Mutex check
     if (rateLimiter.isBusy() || scanStep > 0) {
-      setErrorMsg('Pemeriksaan berkas lain sedang berjalan. Mohon tunggu proses selesai.');
+      setErrorMsg('Pemeriksaan file lain sedang berjalan. Tunggu sebentar ya.');
       return;
     }
 
@@ -136,11 +154,18 @@ export default function App() {
       const verification = await verifyReceiptFile(file, (step) => setScanStep(step));
       setResult(verification);
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Terjadi kendala saat membaca berkas. Silakan coba lagi.';
-      setErrorMsg(msg);
+      if (err instanceof SvgBlockedError) {
+        setSvgBlockedWarning({
+          title: err.title,
+          body: err.body,
+        });
+      } else {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Terjadi kendala saat membaca file ini. Silakan coba lagi.';
+        setErrorMsg(msg);
+      }
       const rl = rateLimiter.checkRateLimit();
       if (!rl.allowed && rl.waitSeconds) {
         setRateLimitCountdown(rl.waitSeconds);
@@ -154,11 +179,13 @@ export default function App() {
   const handleCopyWhatsApp = async () => {
     if (!result) return;
     const summary = buildWhatsAppSummary(result);
-    const ok = await copyTextReliably(summary);
-    if (ok) {
+    const copyRes = await copyTextBulletproof(summary);
+    if (copyRes.success) {
       setCopiedWa(true);
-      showToast('Ringkasan WA disalin (nomor rekening tersensor).');
+      showToast('Ringkasan disalin (nomor rekening tersensor).');
       setTimeout(() => setCopiedWa(false), 2200);
+    } else if (copyRes.requiresModalFallback) {
+      setCopyFallbackText(summary);
     } else {
       showToast('Gagal menyalin ke clipboard.');
     }
@@ -173,13 +200,15 @@ export default function App() {
       setResult(null);
       setScanningFileName('');
       setErrorMsg(null);
+      setSvgBlockedWarning(null);
       setRateLimitCountdown(null);
       setCopiedWa(false);
+      setCopyFallbackText(null);
       if (showConfirmation) {
         const msg =
-          'Memori RAM dibersihkan — pratinjau gambar, teks OCR, & rincian bukti telah dihapus.';
+          'Sudah dibersihkan — gambar, rincian angka, dan hasil cek dihapus dari perangkat kamu.';
         setMemoryWipedNotice(msg);
-        showToast('Memori RAM dibersihkan sepenuhnya.');
+        showToast('Semua data di layar sudah dibersihkan.');
       } else {
         setMemoryWipedNotice(null);
       }
@@ -212,6 +241,30 @@ export default function App() {
         onInstallPwa={handleInstallPwa}
       />
 
+      {/* Social In-App Browser Guidance */}
+      {inAppInfo.isInApp && !dismissInAppTip && (
+        <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
+          <div
+            role="status"
+            data-testid="inapp-browser-tip"
+            className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5 flex items-start justify-between gap-2 text-[12px] text-[#111827]"
+          >
+            <div className="flex items-start gap-2">
+              <ExternalLink className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{inAppInfo.tip}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissInAppTip(true)}
+              aria-label="Tutup pemberitahuan peramban"
+              className="p-1 text-[#6B7280] hover:text-[#111827] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Offline Banner */}
       {!isOnline && (
         <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
@@ -220,7 +273,7 @@ export default function App() {
             className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2 flex items-center gap-2 text-[12px] font-medium text-[#D97706]"
           >
             <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Sedang offline — seluruh pemeriksaan RAM lokal &amp; segel tetap berjalan.</span>
+            <span>Sedang offline — seluruh pemeriksaan bukti &amp; segel foto tetap berjalan.</span>
           </div>
         </div>
       )}
@@ -233,7 +286,7 @@ export default function App() {
             </div>
           ) : result ? (
             <div className="space-y-4 pb-20 lg:pb-0">
-              {/* RAM-Only Zero-Storage Bar + Instant Memory Wipe */}
+              {/* Zero-Storage Bar + Instant Memory Wipe */}
               <div className="rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5]/80 px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
                 <button
                   type="button"
@@ -242,7 +295,7 @@ export default function App() {
                 >
                   <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>
-                    100% Milikmu • Diproses di RAM Perangkat • Tidak Disimpan di Server maupun Browser
+                    100% Aman • Dicek Langsung di Perangkat Kamu • Tidak Disimpan di Server
                   </span>
                 </button>
 
@@ -253,7 +306,7 @@ export default function App() {
                   className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white hover:bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Bersihkan Memori Sekarang</span>
+                  <span>Bersihkan Layar</span>
                 </button>
               </div>
 
@@ -276,12 +329,12 @@ export default function App() {
                       {copiedWa ? (
                         <>
                           <Check className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-                          <span>Tersalin ke WA</span>
+                          <span>Tersalin untuk WA</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                          <span>Salin Ringkasan WA</span>
+                          <span>Salin Hasil untuk Kirim ke WA</span>
                         </>
                       )}
                     </button>
@@ -292,7 +345,7 @@ export default function App() {
                       className="min-h-[48px] px-4 py-2.5 rounded-xl bg-white hover:bg-gray-50 border border-[#E5E7EB] text-[#111827] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <RotateCcw className="w-4 h-4 text-[#6B7280] shrink-0" aria-hidden="true" />
-                      <span>Hapus dari Memori &amp; Cek File Lain</span>
+                      <span>Bersihkan &amp; Cek Bukti Lain</span>
                     </button>
                   </div>
                 </div>
@@ -306,6 +359,7 @@ export default function App() {
             <UploadZone
               onFileSelected={handleFileSelected}
               errorMessage={errorMsg}
+              svgBlockedWarning={svgBlockedWarning}
               memoryWipedNotice={memoryWipedNotice}
               onOpenPrivacyModal={() => setIsPrivacyModalOpen(true)}
               isScanning={scanStep > 0}
@@ -316,6 +370,23 @@ export default function App() {
           <SealStudio onNotify={showToast} />
         )}
       </main>
+
+      {/* Calm Huniin Attribution Footer */}
+      <footer className="w-full border-t border-[#E5E7EB]/80 bg-white/70 py-4 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-6xl mx-auto text-center text-[11px] sm:text-[12px] text-[#6B7280] leading-relaxed">
+          Inisiatif gratis dari{' '}
+          <a
+            href="https://huniin.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-[#111827] hover:text-[#059669] underline decoration-[#E5E7EB] underline-offset-2"
+          >
+            Huniin
+          </a>{' '}
+          (<span className="font-mono-tabular">huniin.com</span>) untuk melindungi transaksi sewa
+          hunian, kos, dan jual beli online dari penipuan bukti digital.
+        </div>
+      </footer>
 
       {/* Mobile & Tablet Sticky Bottom Action Bar for Cek Bukti Result */}
       {activeTab === 'cek' && result && scanStep === 0 && (
@@ -329,12 +400,12 @@ export default function App() {
               {copiedWa ? (
                 <>
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-                  <span>Tersalin ke WA</span>
+                  <span>Tersalin</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Salin Ringkasan WA</span>
+                  <span>Salin ke WA</span>
                 </>
               )}
             </button>
@@ -345,7 +416,7 @@ export default function App() {
               className="min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#FAFAFA] hover:bg-gray-100 border border-[#E5E7EB] text-[#111827] text-[12px] sm:text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4 text-[#6B7280] shrink-0" aria-hidden="true" />
-              <span>Hapus dari Memori &amp; Cek File Lain</span>
+              <span>Cek Bukti Lain</span>
             </button>
           </div>
         </div>
@@ -369,6 +440,44 @@ export default function App() {
         hasActiveMemoryData={Boolean(result)}
         onWipeMemoryNow={() => handleWipeAndReset(true)}
       />
+
+      {/* Selectable-Text Clipboard Fallback Modal for Strict In-App WebViews */}
+      {copyFallbackText && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="copy-fallback-title"
+          data-testid="copy-fallback-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCopyFallbackText(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white border border-[#E5E7EB] p-5 shadow-xl space-y-3">
+            <h2 id="copy-fallback-title" className="text-[15px] font-bold text-[#111827]">
+              Salin Ringkasan Secara Manual
+            </h2>
+            <p className="text-[12px] text-[#6B7280]">
+              Peramban bawaan aplikasi chat membatasi tombol salin otomatis. Tekan tahan kotak di
+              bawah lalu pilih <strong>Salin</strong>:
+            </p>
+            <textarea
+              readOnly
+              rows={8}
+              value={copyFallbackText}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-full p-3 rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] text-[12px] font-mono-tabular text-[#111827]"
+            />
+            <button
+              type="button"
+              onClick={() => setCopyFallbackText(null)}
+              className="w-full min-h-[44px] rounded-xl bg-[#111827] text-white text-[13px] font-semibold cursor-pointer"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* iOS Safari Install Guide Modal */}
       {showIosGuide && (

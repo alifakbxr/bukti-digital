@@ -4,13 +4,18 @@ import {
   Copy,
   Download,
   FileUp,
+  Info,
   Lock,
   RefreshCw,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { createSealedImage, type SealResult } from '../services/verifyService';
-import { copyTextReliably, validateUploadFile } from '../utils/forensicHelpers';
+import {
+  copyTextBulletproof,
+  triggerDataUrlDownloadOrFallback,
+} from '../utils/browserCompat';
+import { validateUploadFile } from '../utils/forensicHelpers';
 import { fileToRamImageDataUrl, zeroizeBuffer } from '../utils/memoryGuard';
 
 interface SealStudioProps {
@@ -27,6 +32,8 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [pressAndHoldHint, setPressAndHoldHint] = useState(false);
+  const [manualCopyCode, setManualCopyCode] = useState<string | null>(null);
 
   const bytesRef = useRef<ArrayBuffer | null>(null);
   bytesRef.current = sourceBytes;
@@ -41,8 +48,10 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
       setNote('');
       setError(null);
       setCopiedCode(false);
+      setPressAndHoldHint(false);
+      setManualCopyCode(null);
       if (notify) {
-        onNotify('Foto & kode segel dihapus dari memori RAM.');
+        onNotify('Foto & tanda segel dibersihkan dari perangkat.');
       }
     },
     [onNotify],
@@ -104,11 +113,13 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
       return;
     }
     if (check.isPdf || check.isDocx || check.isApk) {
-      setError('Segel Bukti mendukung gambar JPG, PNG, atau WebP.');
+      setError('Segel Bukti mendukung foto JPG, PNG, atau WebP.');
       return;
     }
 
     setError(null);
+    setPressAndHoldHint(false);
+    setManualCopyCode(null);
     try {
       zeroizeBuffer(bytesRef.current);
       const buffer = await file.arrayBuffer();
@@ -117,29 +128,36 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
       setSourceBytes(buffer);
       setSourceUrl(dataUrl);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal membaca gambar di memori.');
+      setError(err instanceof Error ? err.message : 'Gagal membaca gambar di perangkat.');
     }
   };
 
   const handleDownload = () => {
     if (!sealResult) return;
     const baseName = sourceName.replace(/\.[^.]+$/, '');
-    const link = document.createElement('a');
-    link.href = sealResult.stampedDataUrl;
-    link.download = `${baseName}_bersegel_${sealResult.sha256Short}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    onNotify('Gambar bersegel berhasil diunduh.');
+    const fileName = `${baseName}_bersegel_${sealResult.sha256Short}.png`;
+    const res = triggerDataUrlDownloadOrFallback(sealResult.stampedDataUrl, fileName);
+
+    if (res.downloadTriggered) {
+      setPressAndHoldHint(false);
+      onNotify('Gambar bersegel berhasil disimpan.');
+    } else if (res.requiresPressAndHold) {
+      setPressAndHoldHint(true);
+      onNotify('Tekan & tahan gambar pratinjau untuk menyimpan ke galeri.');
+    }
   };
 
   const handleCopyCode = async () => {
     if (!sealResult) return;
-    const ok = await copyTextReliably(sealResult.verificationCode);
-    if (ok) {
+    const res = await copyTextBulletproof(sealResult.verificationCode);
+    if (res.success) {
       setCopiedCode(true);
-      onNotify('Kode verifikasi disalin.');
+      setManualCopyCode(null);
+      onNotify('Kode segel disalin.');
       setTimeout(() => setCopiedCode(false), 2000);
+    } else if (res.requiresModalFallback) {
+      setManualCopyCode(sealResult.verificationCode);
+      onNotify('Silakan pilih & salin kode secara manual.');
     } else {
       onNotify('Gagal menyalin kode.');
     }
@@ -154,10 +172,10 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
             <ShieldCheck className="w-5 h-5 text-[#059669]" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-[16px] font-bold text-[#111827]">Segel Bukti Sebelum Kirim</h2>
+            <h2 className="text-[16px] font-bold text-[#111827]">Tandai Foto Sebelum Dikirim</h2>
             <p className="mt-1 text-[12px] sm:text-[13px] text-[#6B7280] leading-relaxed">
-              Tambahkan cap waktu WIB dan kode SHA-256 asli pada foto paket atau bukti transfer agar
-              tidak mudah dipalsukan pihak lain.
+              Tambahkan stempel jam WIB dan kode unik asli pada foto paket, kamar kos, atau bukti
+              transfer supaya tidak mudah dipalsukan orang lain.
             </p>
           </div>
         </div>
@@ -211,8 +229,8 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
         <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/60 px-3.5 py-2.5 flex items-start gap-2 text-[11px] text-[#059669] leading-relaxed">
           <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            Hash SHA-256 &amp; cap waktu WIB dibuat langsung di RAM perangkatmu. File PNG hasil
-            segel 100% milikmu tanpa salinan cloud.
+            Stempel waktu WIB dan kode unik dibuat langsung di perangkat kamu—foto tidak pernah
+            dikirim ke server mana pun.
           </span>
         </div>
 
@@ -223,7 +241,7 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
             className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-red-100/70 text-[#DC2626] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Bersihkan Foto dari Memori</span>
+            <span>Hapus Foto dari Layar</span>
           </button>
         )}
       </section>
@@ -237,7 +255,7 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
           >
             <div className="flex items-center justify-between gap-2">
               <h3 id="seal-preview-heading" className="text-[14px] font-bold text-[#111827]">
-                Pratinjau Gambar Bersegel
+                Hasil Foto Bersegel
               </h3>
               {isProcessing && (
                 <span className="inline-flex items-center gap-1 text-[11px] text-[#6B7280]">
@@ -250,23 +268,53 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
             <div className="rounded-xl overflow-hidden border border-[#E5E7EB] bg-gray-100">
               <img
                 src={sealResult.stampedDataUrl}
-                alt="Pratinjau foto dengan segel digital dan SHA-256"
+                alt="Pratinjau foto dengan stempel waktu WIB dan kode segel"
                 referrerPolicy="no-referrer"
                 className="w-full h-auto block"
               />
             </div>
 
+            {pressAndHoldHint && (
+              <div
+                role="status"
+                data-testid="press-and-hold-hint"
+                className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 flex items-start gap-2 text-[12px] text-[#D97706]"
+              >
+                <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="leading-snug text-[#111827]">
+                  Browser bawaan aplikasi chat membatasi unduhan otomatis.{' '}
+                  <strong>Tekan dan tahan gambar di atas</strong> lalu pilih{' '}
+                  <strong>Simpan Gambar</strong> ke galeri HP kamu.
+                </p>
+              </div>
+            )}
+
             <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] p-3.5 space-y-1">
               <div className="text-[11px] font-semibold text-[#6B7280]">
-                Kode Verifikasi SHA-256
+                Kode Keaslian Foto
               </div>
               <div
                 data-testid="seal-verification-code"
-                className="text-[12px] font-mono-tabular font-semibold text-[#111827] break-all"
+                className="text-[12px] font-mono-tabular font-semibold text-[#111827] break-all select-all"
               >
                 {sealResult.verificationCode}
               </div>
             </div>
+
+            {manualCopyCode && (
+              <div className="rounded-xl border border-[#E5E7EB] bg-[#FAFAFA] p-3 space-y-1.5">
+                <div className="text-[11px] font-semibold text-[#111827]">
+                  Salin kode di bawah ini secara manual:
+                </div>
+                <input
+                  type="text"
+                  readOnly
+                  value={manualCopyCode}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full px-2.5 py-2 rounded-lg border border-[#E5E7EB] bg-white text-[12px] font-mono-tabular text-[#111827]"
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
@@ -275,7 +323,7 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
                 className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#059669] hover:bg-emerald-700 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Unduh Gambar Bersegel (PNG)</span>
+                <span>Simpan Gambar Bersegel</span>
               </button>
 
               <button
@@ -291,7 +339,7 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
                 ) : (
                   <>
                     <Copy className="w-4 h-4 text-[#6B7280] shrink-0" aria-hidden="true" />
-                    <span>Salin Kode Verifikasi</span>
+                    <span>Salin Kode Segel</span>
                   </>
                 )}
               </button>
@@ -306,11 +354,11 @@ export const SealStudio: React.FC<SealStudioProps> = ({ onNotify }) => {
               <ShieldCheck className="w-6 h-6 text-[#6B7280]" aria-hidden="true" />
             </div>
             <h3 className="text-[15px] font-bold text-[#111827]">
-              Pratinjau Segel Akan Muncul Di Sini
+              Hasil Foto Bersegel Muncul di Sini
             </h3>
             <p className="text-[13px] text-[#6B7280] max-w-sm mx-auto leading-relaxed">
-              Pilih foto paket atau bukti transfer (JPG, PNG, WebP) untuk membubuhkan cap waktu
-              WIB dan sidik jari SHA-256 langsung pada gambar.
+              Pilih foto paket, kamar kos, atau bukti transfer (JPG, PNG, WebP) untuk memberi
+              stempel waktu WIB dan kode keaslian langsung di gambar.
             </p>
           </section>
         )}

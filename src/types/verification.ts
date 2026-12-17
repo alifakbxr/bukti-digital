@@ -153,6 +153,33 @@ export interface ReceiptDetails {
   recipientName?: string;
 }
 
+export interface AiProvenanceReport {
+  detected: boolean;
+  label: string | null;
+  matchedSignals: string[];
+  synthIdDetected: boolean;
+  c2paDetected: boolean;
+  iptcAiDetected: boolean;
+  generatorDetected: string | null;
+  checkedContainers: string[];
+  note: string;
+}
+
+export interface ChatCompressionReport {
+  isChatCompressed: boolean;
+  chatApp: string | null;
+  notice: string;
+  actionAdvice: string;
+}
+
+export interface IntakeWarningReport {
+  hasRtloSpoofing?: boolean;
+  rtloWarning?: string;
+  hasPolyglotSmuggling?: boolean;
+  polyglotWarning?: string;
+  isCamouflagedApk?: boolean;
+}
+
 export interface VerificationResult {
   id: string;
   mode: 'local';
@@ -173,6 +200,9 @@ export interface VerificationResult {
   isApk?: boolean;
   magicByteInfo?: MagicByteReport;
   exifReport?: ExifReport;
+  aiProvenance?: AiProvenanceReport;
+  chatCompression?: ChatCompressionReport;
+  intakeWarnings?: IntakeWarningReport;
   qrisReport?: QrisReport;
   ocrReport?: OcrReport;
   pdfInspection?: PdfInspectionReport;

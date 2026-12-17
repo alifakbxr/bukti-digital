@@ -417,3 +417,121 @@ test('Pipeline Decision Engine: hard overrides vs physical recapture vs clean AM
   assert.equal(alerts.find((a) => a.id === 'screen_recapture')?.triggered, true);
   assert.equal(alerts.find((a) => a.id === 'quishing_qris')?.triggered, true);
 });
+
+import { deflateSync } from 'node:zlib';
+import {
+  evaluateAiProvenanceCorpus,
+  extractWebpChunks,
+  scanBinaryAndProvenanceAsync,
+} from './binaryScanner';
+import { detectChatRecompression } from './whatsappDetector';
+
+test('SynthID & AI Provenance: detects Google SynthID, C2PA caBX/APP11, PNG zTXt, WebP XMP/JUMB, and AI generators', async () => {
+  // 1. PNG with caBX (C2PA box) + zlib-compressed zTXt containing SynthID / Google AI credit
+  const zPayload = new Uint8Array([
+    ...new TextEncoder().encode('Credit'),
+    0x00,
+    0x00, // compression method 0 (zlib)
+    ...deflateSync(Buffer.from('Made with Google AI - SynthID Watermark Verified', 'utf8')),
+  ]);
+  const cabxPayload = new TextEncoder().encode('c2pa.claim..trainedAlgorithmicMedia');
+  const buildPngChunk = (type: string, data: Uint8Array) => {
+    const t = new TextEncoder().encode(type);
+    const len = data.length;
+    return new Uint8Array([
+      (len >>> 24) & 0xff,
+      (len >>> 16) & 0xff,
+      (len >>> 8) & 0xff,
+      len & 0xff,
+      ...t,
+      ...data,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+    ]);
+  };
+
+  const pngSynthId = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ...buildPngChunk('caBX', cabxPayload),
+    ...buildPngChunk('zTXt', zPayload),
+    ...buildPngChunk('IEND', new Uint8Array(0)),
+  ]);
+  const pngAsyncReport = await scanBinaryAndProvenanceAsync(pngSynthId, 'ai_struk.png');
+  assert.equal(pngAsyncReport.aiDetails.detected, true);
+  assert.equal(pngAsyncReport.aiDetails.synthIdDetected, true);
+  assert.equal(pngAsyncReport.aiDetails.c2paDetected, true);
+  assert.equal(pngAsyncReport.aiDetails.iptcAiDetected, true);
+  assert.match(pngAsyncReport.detectedAiTrace ?? '', /SynthID/i);
+
+  // 2. WebP RIFF with XMP & JUMB chunks containing Google Generative AI + IPTC DigitalSourceType
+  const xmpText = '<x:xmpmeta><iptcExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia</iptcExt:DigitalSourceType><photoshop:Credit>Made with Google AI</photoshop:Credit></x:xmpmeta>';
+  const xmpBytes = new TextEncoder().encode(xmpText);
+  const riffSize = 4 + 8 + xmpBytes.length + (xmpBytes.length % 2);
+  const webpBytes = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, // RIFF
+    riffSize & 0xff,
+    (riffSize >>> 8) & 0xff,
+    (riffSize >>> 16) & 0xff,
+    (riffSize >>> 24) & 0xff,
+    0x57, 0x45, 0x42, 0x50, // WEBP
+    0x58, 0x4d, 0x50, 0x20, // 'XMP '
+    xmpBytes.length & 0xff,
+    (xmpBytes.length >>> 8) & 0xff,
+    (xmpBytes.length >>> 16) & 0xff,
+    (xmpBytes.length >>> 24) & 0xff,
+    ...xmpBytes,
+    ...(xmpBytes.length % 2 === 1 ? [0x00] : []),
+  ]);
+  const webpChunks = extractWebpChunks(webpBytes);
+  assert.equal(webpChunks.length, 1);
+  const webpReport = await scanBinaryAndProvenanceAsync(webpBytes, 'foto_ai.webp');
+  assert.equal(webpReport.aiDetails.detected, true);
+  assert.equal(webpReport.aiDetails.synthIdDetected, true);
+  assert.equal(webpReport.aiDetails.iptcAiDetected, true);
+
+  // 3. JPEG APP11 JUMBF / ChatGPT / Stable Diffusion / Firefly / Clean check
+  const sdEval = evaluateAiProvenanceCorpus('Steps: 28, Sampler: Euler a, CFG scale: 7.0, Seed: 42');
+  assert.equal(sdEval.detected, true);
+  assert.equal(sdEval.generatorDetected, 'Stable Diffusion / ComfyUI');
+
+  const gptEval = evaluateAiProvenanceCorpus('c2pa.actions..OpenAI..ChatGPT');
+  assert.equal(gptEval.detected, true);
+  assert.equal(gptEval.c2paDetected, true);
+  assert.equal(gptEval.generatorDetected, 'OpenAI / ChatGPT / DALL-E');
+
+  const cleanEval = evaluateAiProvenanceCorpus('Screenshot_20261216_BCA_Mobile.png');
+  assert.equal(cleanEval.detected, false);
+  assert.equal(cleanEval.synthIdDetected, false);
+  assert.equal(cleanEval.label, null);
+});
+
+test('WhatsApp Detector: flags WA/Telegram filenames and stripped-EXIF chat dimensions', () => {
+  const waRes = detectChatRecompression(
+    'WhatsApp Image 2026-12-16 at 09.15.02.jpeg',
+    { width: 1280, height: 720 },
+    undefined,
+    true,
+  );
+  assert.equal(waRes.isChatCompressed, true);
+  assert.equal(waRes.chatApp, 'WhatsApp');
+
+  const strippedRes = detectChatRecompression(
+    'bukti_transfer.jpg',
+    { width: 1600, height: 900 },
+    { detectedEditor: null, detectedAiTrace: null, cameraSignals: [] },
+    true,
+  );
+  assert.equal(strippedRes.isChatCompressed, true);
+  assert.equal(strippedRes.chatApp, 'Aplikasi Chat');
+
+  const nativeCamera = detectChatRecompression(
+    'IMG_20261216.jpg',
+    { width: 4000, height: 3000 },
+    { make: 'Apple', model: 'iPhone 15', detectedEditor: null, detectedAiTrace: null, cameraSignals: ['Make: Apple'] },
+    true,
+  );
+  assert.equal(nativeCamera.isChatCompressed, false);
+});
+

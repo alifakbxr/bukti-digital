@@ -235,7 +235,7 @@ export async function runZScoreElaAnalysis(
         y: Math.max(0.04, r / gridRows - 0.03),
         width: Math.min(0.85, 3 / gridCols),
         height: Math.min(0.4, 2 / gridRows),
-        label: `Anomali ELA Z=${zStats.zScores[topIdx].toFixed(1)}σ`,
+        label: 'Bagian Terlihat Janggal',
         severity: 'danger',
       });
     }

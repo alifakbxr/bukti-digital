@@ -35,10 +35,10 @@ export const FraudRadarCard: React.FC<FraudRadarCardProps> = ({ alerts }) => {
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 id="fraud-radar-heading" className="text-[13px] font-bold text-[#111827]">
-            Radar 10 Modus Penipuan Indonesia
+            Cek 10 Modus Penipuan Populer
           </h3>
           <p className="text-[11px] text-[#6B7280]">
-            Pemindaian otomatis transaksi WA, QRIS, PDF/DOCX, &amp; resi COD
+            Cek otomatis transaksi WhatsApp, QRIS, dokumen, &amp; resi paket
           </p>
         </div>
         <span
@@ -47,8 +47,8 @@ export const FraudRadarCard: React.FC<FraudRadarCardProps> = ({ alerts }) => {
           }`}
         >
           {triggeredWarnings.length > 0
-            ? `${triggeredWarnings.length} indikasi aktif`
-            : '0 indikasi bahaya'}
+            ? `${triggeredWarnings.length} tanda bahaya`
+            : '0 tanda bahaya'}
         </span>
       </div>
 

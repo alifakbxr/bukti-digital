@@ -137,87 +137,88 @@ export function evaluateScamRadar(input: ScamRadarInput): FraudAlert[] {
       severity: editedTriggered ? 'danger' : 'info',
       triggered: editedTriggered,
       summary: editedTriggered
-        ? `Terindikasi manipulasi${input.editorName ? ` (${input.editorName})` : ''}${input.arithmeticMismatch ? ' dan selisih hitungan nominal' : ''}${input.hasRgbPatchAnomaly ? ' serta tambalan RGB pada angka' : ''}${input.hasBaselineAnomaly ? ' serta baseline teks miring' : ''}${elaHot ? ' serta anomali kompresi piksel ELA' : ''}.`
-        : 'Tidak ditemukan jejak pengolah grafis, tambalan piksel RGB, anomali ELA tinggi, maupun selisih hitungan.',
+        ? `Terlihat tanda perubahan${input.editorName ? ` (${input.editorName})` : ''}${input.arithmeticMismatch ? ' dan angka nominal tidak cocok' : ''}${input.hasRgbPatchAnomaly ? ' serta tambalan warna di sekitar angka' : ''}${input.hasBaselineAnomaly ? ' serta posisi angka tampak bergeser' : ''}${elaHot ? ' serta perbedaan kualitas gambar di area angka' : ''}.`
+        : 'Tidak ditemukan jejak aplikasi edit, tambalan warna di sekitar angka, maupun hitungan yang janggal.',
       actionTip:
-        'Periksa "Sorotan Piksel (ELA)" di area angka nominal, lalu pastikan saldo benar-benar masuk di m-Banking.',
+        'Buka tab "Lihat Bagian Mencurigakan" pada gambar di samping, lalu pastikan uang sudah masuk di mutasi rekening kamu.',
     },
     {
       id: 'ai_generated',
-      title: '2. Manipulasi Generatif AI',
+      title: '2. Gambar Buatan AI (SynthID / C2PA / Generator AI)',
       severity: input.hasAiTrace ? 'danger' : 'info',
       triggered: input.hasAiTrace,
       summary: input.hasAiTrace
-        ? `Terdeteksi metadata AI (${input.aiName ?? 'C2PA / SynthID'}). Gambar kemungkinan dibuat atau diubah dengan AI.`
-        : 'Tidak ditemukan provenance AI (C2PA, SynthID, Firefly, Midjourney, atau DALL-E).',
-      actionTip: 'Tolak bukti jika transaksi tidak muncul di mutasi resmi rekening penerima.',
+        ? `Terdeteksi tanda gambar buatan AI (${input.aiName ?? 'Google SynthID / C2PA'}). Gambar kemungkinan dibuat atau diubah oleh AI.`
+        : 'Tidak ditemukan tanda pembuat AI (Google SynthID, C2PA, ChatGPT, Firefly, Midjourney, atau Stable Diffusion) di file ini.',
+      actionTip:
+        'Tolak bukti jika transaksi tidak muncul di mutasi resmi rekening kamu. Catatan: kompresi WhatsApp bisa menghapus label AI asli.',
     },
     {
       id: 'screen_recapture',
-      title: '3. Modus Foto Layar HP Lain (Recapture)',
+      title: '3. Modus Foto Layar HP Lain',
       severity: recaptureTriggered ? 'warning' : 'info',
       triggered: recaptureTriggered,
       summary: recaptureTriggered
-        ? `Terdeteksi sinyal foto layar${input.cameraLabel ? ` (${input.cameraLabel})` : ''}${input.hasFftMoire ? ' dan pola kisi moiré FFT 2D' : ''}. Pelaku sering memotret layar editan di HP lain untuk menghapus jejak aplikasi edit.`
-        : 'Tidak ada tanda EXIF kamera fisik maupun pola moiré layar perangkat lain.',
-      actionTip: 'Minta screenshot langsung dari aplikasi bank atau cek mutasi rekening Anda.',
+        ? `Terlihat tanda foto layar${input.cameraLabel ? ` (${input.cameraLabel})` : ''}${input.hasFftMoire ? ' dan pola garis layar HP' : ''}. Penipu sering memotret layar editan di HP lain untuk menghilangkan bekas editan.`
+        : 'Bukan foto ulang layar HP lain—gambar tampak seperti tangkapan layar langsung.',
+      actionTip: 'Minta pengirim kirim screenshot asli langsung dari aplikasi bank atau cek mutasi rekening kamu.',
     },
     {
       id: 'quishing_qris',
-      title: '4. Modus Quishing / QRIS Palsu',
+      title: '4. Modus QRIS Palsu / Link QR Jebakan',
       severity: quishingTriggered ? 'danger' : 'info',
       triggered: quishingTriggered,
       summary: quishingTriggered
         ? input.qrisReport?.warning ??
-          'Data QRIS (Tag 54/59/CRC-16) tidak cocok dengan klaim nominal atau mengarah ke tautan mencurigakan.'
+          'Kode QRIS tidak cocok hitungannya atau mengarah ke link yang mencurigakan.'
         : input.qrisReport?.kind === 'qris'
-          ? `QRIS terdekode valid (CRC-16 OK) untuk merchant "${input.qrisReport.merchantName ?? '-'}" (${input.qrisReport.merchantCity ?? '-'}).`
-          : 'Tidak ditemukan QR Code berbahaya / tautan quishing pada berkas.',
+          ? `Kode QRIS terbaca valid untuk penerima "${input.qrisReport.merchantName ?? '-'}" (${input.qrisReport.merchantCity ?? '-'}).`
+          : 'Tidak ditemukan kode QR berbahaya atau link jebakan pada file ini.',
       actionTip:
-        'Cocokkan nama merchant, kota, dan validitas CRC-16 di hasil dekode QRIS sebelum memindai atau mengirim pembayaran.',
+        'Cocokkan nama penerima dan kota di hasil bacaan QRIS sebelum membayar atau menyerahkan barang.',
     },
     {
       id: 'fake_official_doc',
-      title: '5. Surat Resmi Palsu (PDF / DOCX / APK)',
+      title: '5. Dokumen / Aplikasi Jebakan (PDF / DOCX / APK)',
       severity: fakeOfficialDocTriggered ? 'danger' : 'info',
       triggered: fakeOfficialDocTriggered,
       summary: input.isApk
-        ? `File aplikasi Android (.apk) terdeteksi${input.apkInspection?.dangerousPermissions.length ? ` dengan izin sensitif (${input.apkInspection.dangerousPermissions.slice(0, 3).join(', ')})` : ''}. Sangat sering dipakai untuk mencuri OTP m-Banking.`
+        ? `File aplikasi Android (.apk) terdeteksi${input.apkInspection?.dangerousPermissions.length ? ` dengan izin sensitif (${input.apkInspection.dangerousPermissions.slice(0, 3).join(', ')})` : ''}. Modus ini sering dipakai untuk mencuri OTP m-Banking.`
         : fakeOfficialDocTriggered
-          ? 'Dokumen PDF/DOCX memuat tautan eksternal, pembuat non-institusi (Canva/WPS/Word), atau kata kunci modus surat palsu (ETLE/Coretax/Blokir).'
-          : 'Tidak ditemukan dokumen surat palsu PDF/DOCX atau berkas APK berbahaya.',
+          ? 'Dokumen PDF/DOCX memuat link luar, dibuat aplikasi non-resmi (Canva/WPS/Word), atau berisi kata kunci modus surat palsu (ETLE/Coretax/Blokir).'
+          : 'Tidak ditemukan dokumen surat palsu atau aplikasi Android (.apk) berbahaya.',
       actionTip:
-        'Jangan pernah memasang file .apk atau mengeklik tautan dari dokumen mencurigakan yang dikirim lewat WhatsApp.',
+        'Jangan pernah memasang file .apk atau klik link di dalam dokumen mencurigakan yang dikirim lewat WhatsApp.',
     },
     {
       id: 'stale_or_cropped',
-      title: '6. Bukti Transfer Daur Ulang / Terpotong',
+      title: '6. Bukti Transfer Lama / Terpotong',
       severity: staleOrCropped ? 'warning' : 'info',
       triggered: staleOrCropped,
       summary: staleOrCropped
-        ? `${ageHours > 24 ? 'Waktu berkas tercatat lebih dari 24 jam lalu' : 'Ukuran/rasio gambar tampak terpotong'}—tanggal transaksi atau No. Referensi berisiko sengaja disembunyikan.`
-        : 'Usia berkas dan proporsi gambar wajar.',
-      actionTip: 'Pastikan tanggal, jam WIB, dan ID Referensi terlihat utuh dalam satu tangkapan.',
+        ? `${ageHours > 24 ? 'Waktu file tercatat lebih dari 24 jam lalu' : 'Ukuran gambar tampak terpotong'}—tanggal transaksi atau nomor referensi berisiko sengaja disembunyikan.`
+        : 'Usia file dan ukuran gambar terlihat wajar.',
+      actionTip: 'Pastikan tanggal, jam WIB, dan nomor referensi terlihat utuh dalam satu gambar.',
     },
     {
       id: 'overpayment_scam',
-      title: '7. Modus Kelebihan Transfer (Overpayment)',
+      title: '7. Modus Kelebihan Transfer (Minta Kembalian)',
       severity: overpaymentElevated ? 'warning' : 'info',
       triggered: true,
       summary: overpaymentElevated
-        ? 'Nominal besar disertai sinyal edit/recapture—waspada modus pembeli pura-pura salah transfer lalu mendesak refund.'
-        : 'Waspadai pembeli yang mengaku kelebihan transfer lalu meminta uang kembalian segera.',
+        ? 'Nominal besar disertai tanda edit/foto layar—waspada modus pembeli pura-pura salah transfer lalu mendesak minta kembalian.'
+        : 'Waspadai pembeli yang mengaku kelebihan transfer lalu mendesak minta uang kembalian cepat-cepat.',
       actionTip:
-        'Jangan transfer balik selisih sebelum dana benar-benar masuk dan settled di mutasi resmi rekening Anda.',
+        'Jangan pernah transfer balik selisih uang sebelum dana benar-benar masuk di mutasi resmi rekening kamu.',
     },
     {
       id: 'fake_cod_label',
-      title: '8. Resi Ekspedisi / Label COD Palsu',
+      title: '8. Resi Paket / Label COD Palsu',
       severity: fakeCodTriggered ? 'danger' : 'info',
       triggered: fakeCodTriggered,
       summary: fakeCodTriggered
-        ? 'Berkas resi/COD menunjukkan jejak editor atau hotspot piksel ELA pada area nomor resi/barcode.'
-        : 'Tidak terdeteksi anomali pada label resi ekspedisi atau COD.',
+        ? 'Gambar resi/COD menunjukkan tanda bekas edit pada area nomor resi atau barcode.'
+        : 'Tidak terlihat tanda editan pada label resi paket atau COD.',
       actionTip: 'Cek nomor resi langsung di situs atau aplikasi resmi ekspedisi.',
     },
     {
@@ -226,20 +227,20 @@ export function evaluateScamRadar(input: ScamRadarInput): FraudAlert[] {
       severity: fakeChatTriggered ? 'warning' : 'info',
       triggered: fakeChatTriggered,
       summary: fakeChatTriggered
-        ? 'Tangkapan layar chat/testimoni memiliki rasio tidak lazim atau jejak aplikasi pengolah grafis.'
-        : 'Tidak terindikasi manipulasi tangkapan layar chat atau testimoni.',
-      actionTip: 'Verifikasi langsung lewat kontak resmi atau riwayat transaksi akun toko.',
+        ? 'Tangkapan layar chat/testimoni memiliki ukuran tidak lazim atau ada jejak aplikasi edit.'
+        : 'Tidak terlihat tanda editan pada tangkapan layar chat atau testimoni.',
+      actionTip: 'Pastikan kebenaran transaksi langsung lewat kontak resmi atau riwayat akun toko kamu.',
     },
     {
       id: 'file_spoofing',
-      title: '10. Ekstensi File Palsu (File Spoofing)',
+      title: '10. Nama File Palsu (Format Disamarkan)',
       severity: fileSpoofingTriggered ? 'danger' : 'info',
       triggered: fileSpoofingTriggered,
       summary: fileSpoofingTriggered
         ? input.magicByteInfo?.spoofWarning ??
-          'Isi biner file tidak cocok dengan nama ekstensinya.'
-        : 'Header biner asli berkas cocok dengan ekstensi file yang diunggah.',
-      actionTip: 'Tolak file yang menyamarkan ekstensi (misal file PDF/aplikasi yang diubah namanya menjadi .jpg).',
+          'Isi asli file tidak cocok dengan nama ekstensinya.'
+        : 'Isi asli file cocok dengan nama ekstensi yang diunggah.',
+      actionTip: 'Tolak file yang menyamarkan nama ekstensinya (misal aplikasi/PDF yang diubah namanya menjadi .jpg).',
     },
   ];
 }

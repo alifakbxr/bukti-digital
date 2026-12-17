@@ -9,18 +9,18 @@ interface ScanningStateProps {
 const STEPS = [
   {
     step: 1,
-    title: 'Cek Biner & Metadata EXIF/XMP',
-    detail: 'Memeriksa header biner, jejak aplikasi edit/AI, kamera fisik, & dokumen',
+    title: '1. Mengecek keaslian jenis file...',
+    detail: 'Memastikan isi file sesuai formatnya dan bukan file jebakan',
   },
   {
     step: 2,
-    title: 'Dekode QRIS & OCR Nominal',
-    detail: 'Membaca kode QRIS EMVCo serta nominal, biaya admin, dan total di struk',
+    title: '2. Membaca nominal, bank, & kode QRIS...',
+    detail: 'Mengenali jumlah transfer, nama bank/e-wallet, dan kode QR',
   },
   {
     step: 3,
-    title: 'Analisis Piksel ELA & Radar Penipuan',
-    detail: 'Menghitung peta panas ELA dan memeriksa 10 pola penipuan Indonesia',
+    title: '3. Memeriksa tanda-tanda editan, SynthID/AI, atau jebakan...',
+    detail: 'Mencari bekas ubahan angka, foto layar, dan tanda gambar AI',
   },
 ];
 
@@ -37,7 +37,7 @@ export const ScanningState: React.FC<ScanningStateProps> = ({ currentStep, fileN
         </div>
         <div className="min-w-0">
           <h2 className="text-[15px] font-bold text-[#111827]">
-            Memeriksa Secara Lokal di Perangkat...
+            Sedang Memeriksa Bukti di Perangkat Kamu...
           </h2>
           <p className="text-[12px] text-[#6B7280] truncate font-mono-tabular">{fileName}</p>
         </div>

@@ -157,3 +157,43 @@ test('resourceGuard: withStageTimeout aborts stalled analyzers', async () => {
   );
   assert.equal(aborted, true);
 });
+
+import { inspectFileIntakeGuard } from './fileIntakeGuard';
+
+test('fileIntakeGuard: blocks SVG/disguised SVG, detects camouflaged APK, strips RTLO, and catches >64KB polyglot trailing payloads', () => {
+  // 1. Disguised SVG renamed to struk.png
+  const svgBytes = new TextEncoder().encode('  <?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  const svgIntake = inspectFileIntakeGuard(svgBytes, { name: 'struk_bca.png', type: 'image/png', size: svgBytes.length });
+  assert.equal(svgIntake.svgInfo.isSvgOrXml, true);
+  assert.equal(svgIntake.isSafeToParse, false);
+  assert.match(svgIntake.svgInfo.title ?? '', /SVG/i);
+
+  // 2. Camouflaged APK named undangan.jpg
+  const fakeApkBytes = new Uint8Array([
+    0x50, 0x4b, 0x03, 0x04,
+    ...new Array(26).fill(0),
+    ...new TextEncoder().encode('AndroidManifest.xml classes.dex'),
+  ]);
+  const apkIntake = inspectFileIntakeGuard(fakeApkBytes, { name: 'undangan.jpg', type: 'image/jpeg', size: fakeApkBytes.length });
+  assert.equal(apkIntake.camouflagedApk.isCamouflagedApk, true);
+
+  // 3. Unicode RTLO spoofing in filename
+  const rtloIntake = inspectFileIntakeGuard(new Uint8Array([0xff, 0xd8, 0xff]), {
+    name: 'bukti_\u202Egpj.exe',
+    type: 'image/jpeg',
+    size: 3,
+  });
+  assert.equal(rtloIntake.fileNameInfo.hasRtloSpoofing, true);
+  assert.equal(rtloIntake.fileNameInfo.cleanName.includes('\u202E'), false);
+
+  // 4. Polyglot >64 KB trailing payload after JPEG FF D9
+  const polyJpeg = new Uint8Array(70 * 1024);
+  polyJpeg[0] = 0xff;
+  polyJpeg[1] = 0xd8;
+  polyJpeg[100] = 0xff;
+  polyJpeg[101] = 0xd9;
+  const polyIntake = inspectFileIntakeGuard(polyJpeg, { name: 'foto.jpg', type: 'image/jpeg', size: polyJpeg.length }, 'JPEG');
+  assert.equal(polyIntake.polyglotInfo.hasPolyglotSmuggling, true);
+  assert.ok(polyIntake.polyglotInfo.trailingBytes > 64 * 1024);
+});
+

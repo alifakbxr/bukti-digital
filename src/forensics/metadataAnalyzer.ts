@@ -1,7 +1,7 @@
 import exifr from 'exifr';
 import { sanitizeUntrustedString, stripPrototypePollution } from '../security/sanitizer';
-import type { ExifReport } from '../types/verification';
-import type { BinaryProvenanceReport } from './binaryScanner';
+import type { AiProvenanceReport, ExifReport } from '../types/verification';
+import { evaluateAiProvenanceCorpus, type BinaryProvenanceReport } from './binaryScanner';
 
 function toDate(val: unknown): Date | null {
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
@@ -30,6 +30,7 @@ export interface ExtendedMetadataReport extends ExifReport {
   hasTimelineAnomaly: boolean;
   timelineWarning?: string;
   hasIccProfile: boolean;
+  aiDetails: AiProvenanceReport;
 }
 
 /**
@@ -46,6 +47,8 @@ export function evaluateMetadataTimeline(
     parsed?.CreatorTool,
     parsed?.ProcessingSoftware,
     parsed?.HistorySoftwareAgent,
+    parsed?.Credit,
+    parsed?.DigitalSourceType,
   ]
     .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
     .map((v) => sanitizeUntrustedString(v, 160))
@@ -111,18 +114,40 @@ export function evaluateMetadataTimeline(
       'Tanggal pembuatan metadata mendahului tanggal transaksi yang diklaim (>24 jam lebih awal).';
   }
 
-  // Editor/AI cross-check from parsed exifr fields
-  const parsedBlob = `${softwareField}\n${JSON.stringify(parsed ?? {})}`;
-  let detectedAiTrace = binaryReport.detectedAiTrace;
-  if (!detectedAiTrace) {
-    if (/c2pa|jumbf|trainedAlgorithmicMedia/i.test(parsedBlob)) {
-      detectedAiTrace = 'C2PA / AI Provenance';
-    } else if (/synthid/i.test(parsedBlob)) {
-      detectedAiTrace = 'SynthID';
-    } else if (/firefly|midjourney|dall-?e|generative ai/i.test(parsedBlob)) {
-      detectedAiTrace = 'AI Image Generator';
+  // Editor/AI cross-check from parsed exifr fields (including Credit, DigitalSourceType, XMP, IPTC)
+  let serializedParsed = '';
+  if (parsed) {
+    try {
+      serializedParsed = JSON.stringify(parsed);
+    } catch {
+      serializedParsed = '';
     }
   }
+  const parsedBlob = `${softwareField}\n${serializedParsed}`;
+  const exifrAi = evaluateAiProvenanceCorpus(
+    parsedBlob,
+    parsed ? [...binaryReport.aiDetails.checkedContainers, 'EXIF/XMP/IPTC (exifr)'] : binaryReport.aiDetails.checkedContainers,
+  );
+
+  const mergedSignals = Array.from(
+    new Set([...binaryReport.aiDetails.matchedSignals, ...exifrAi.matchedSignals]),
+  );
+  const aiDetected = binaryReport.aiDetails.detected || exifrAi.detected;
+  const aiDetails: AiProvenanceReport = {
+    detected: aiDetected,
+    label: binaryReport.aiDetails.label ?? exifrAi.label,
+    matchedSignals: mergedSignals,
+    synthIdDetected: binaryReport.aiDetails.synthIdDetected || exifrAi.synthIdDetected,
+    c2paDetected: binaryReport.aiDetails.c2paDetected || exifrAi.c2paDetected,
+    iptcAiDetected: binaryReport.aiDetails.iptcAiDetected || exifrAi.iptcAiDetected,
+    generatorDetected: binaryReport.aiDetails.generatorDetected ?? exifrAi.generatorDetected,
+    checkedContainers: exifrAi.checkedContainers,
+    note: aiDetected
+      ? `Ditemukan tanda provenance AI (${mergedSignals.join(', ')}).`
+      : exifrAi.note,
+  };
+
+  const detectedAiTrace = binaryReport.detectedAiTrace ?? aiDetails.label;
 
   let detectedEditor = binaryReport.detectedEditor;
   if (!detectedEditor && softwareField) {
@@ -167,6 +192,7 @@ export function evaluateMetadataTimeline(
     hasTimelineAnomaly,
     timelineWarning,
     hasIccProfile,
+    aiDetails,
   };
 }
 
@@ -189,6 +215,8 @@ export async function analyzeExifAndTimeline(
       icc: true,
       exif: true,
       jfif: true,
+      multiSegment: true,
+      mergeOutput: true,
     });
     if (data && typeof data === 'object') {
       parsed = stripPrototypePollution(data as Record<string, unknown>);
